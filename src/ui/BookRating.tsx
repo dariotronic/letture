@@ -1,6 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { Text, View, type GestureResponderEvent } from 'react-native';
+import { Text, View } from 'react-native';
+import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 
@@ -33,12 +34,22 @@ function BookIcon({ fill, size, color, empty, page }: { fill: 0 | 0.5 | 1; size:
     scale.value = withSequence(withTiming(fill > 0 ? 1.28 : 0.82, { duration: 70 }), withSpring(1, { damping: 7, stiffness: 320 }));
     rot.value = withSequence(withTiming(fill > 0 ? -8 : 6, { duration: 70 }), withSpring(0, { damping: 6, stiffness: 300 }));
   }, [fill, scale, rot]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }, { rotate: `${rot.value}deg` }] }));
+  const style = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }, { rotate: `${rot.value}deg` }],
+  }));
   return (
     <Animated.View style={[{ width: size, height: size }, style]}>
       <BookShape size={size} color={empty} filled={false} pageColor={page} />
       {fill > 0 && (
-        <View style={{ position: 'absolute', left: 0, top: 0, height: size, width: fill === 1 ? size : size / 2, overflow: 'hidden' }}>
+        <View
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            height: size,
+            width: fill === 1 ? size : size / 2,
+            overflow: 'hidden',
+          }}>
           <BookShape size={size} color={color} filled pageColor={page} />
         </View>
       )}
@@ -60,15 +71,17 @@ export function BookRating({ value, onChange, size = 26, showValue = true }: Pro
   const [live, setLive] = useState<number | null>(value);
   const gap = Math.round(size * 0.18);
   const span = size + gap;
-  const moved = useRef(false);
-  const startValue = useRef<number | null>(null);
-
   // Riallinea il valore mostrato quando cambia dall'esterno.
   const [prevValue, setPrevValue] = useState(value);
   if (value !== prevValue) {
     setPrevValue(value);
     setLive(value);
   }
+  const liveRef = useRef<number | null>(value);
+  const startValue = useRef<number | null>(null);
+  useEffect(() => {
+    liveRef.current = value;
+  }, [value]);
 
   const valueAt = (localX: number) => {
     const x = Math.max(0, localX);
@@ -78,29 +91,45 @@ export function BookRating({ value, onChange, size = 26, showValue = true }: Pro
   };
 
   const set = (v: number | null) => {
-    setLive((prev) => {
-      if (prev !== v) Haptics.selectionAsync().catch(() => undefined);
-      return v;
-    });
+    if (liveRef.current !== v) Haptics.selectionAsync().catch(() => undefined);
+    liveRef.current = v;
+    setLive(v);
   };
 
-  const onGrant = (e: GestureResponderEvent) => {
-    moved.current = false;
-    startValue.current = live;
-    set(valueAt(e.nativeEvent.locationX));
-  };
-
-  const onMove = (e: GestureResponderEvent) => {
-    moved.current = true;
-    set(valueAt(e.nativeEvent.locationX));
-  };
-
-  const onRelease = (e: GestureResponderEvent) => {
-    const at = valueAt(e.nativeEvent.locationX);
-    const v = !moved.current && startValue.current === at ? null : at;
+  const commit = (v: number | null) => {
     set(v);
     onChange?.(v);
   };
+
+  // Trascinamento: si attiva dopo pochi punti in orizzontale e da lì tiene il dito
+  // anche se si sposta in verticale (la pagina non scorre più finché non si stacca).
+  const pan = usePanGesture({
+    runOnJS: true,
+    enabled: !!onChange,
+    activeOffsetX: [-4, 4],
+    failOffsetY: [-14, 14],
+    onBegin: () => {
+      startValue.current = liveRef.current;
+    },
+    onActivate: (e) => set(valueAt(e.x)),
+    onUpdate: (e) => set(valueAt(e.x)),
+    onDeactivate: (e) => {
+      if (e.canceled) set(startValue.current);
+      else commit(valueAt(e.x));
+    },
+  });
+
+  // Tocco singolo: imposta il voto; ritoccare lo stesso voto lo toglie.
+  const tap = useTapGesture({
+    runOnJS: true,
+    enabled: !!onChange,
+    onActivate: (e) => {
+      const at = valueAt(e.x);
+      commit(liveRef.current === at ? null : at);
+    },
+  });
+
+  const gesture = useCompetingGestures(pan, tap);
 
   const fills = Array.from({ length: 10 }, (_, i) => {
     const v = live ?? 0;
@@ -111,33 +140,35 @@ export function BookRating({ value, onChange, size = 26, showValue = true }: Pro
 
   return (
     <View style={{ gap: 8 }}>
-      <View
-        pointerEvents="box-only"
-        accessible
-        accessibilityRole="adjustable"
-        accessibilityLabel={t('common.yourRating')}
-        accessibilityValue={{ min: 0, max: 10, now: live ?? 0, text: label }}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        onAccessibilityAction={(e) => {
-          if (!onChange) return;
-          const cur = live ?? 0;
-          const next = e.nativeEvent.actionName === 'increment' ? Math.min(10, cur + 0.5) : Math.max(0, cur - 0.5);
-          const v = next === 0 ? null : next;
-          set(v);
-          onChange(v);
-        }}
-        onStartShouldSetResponder={() => !!onChange}
-        onMoveShouldSetResponder={() => !!onChange}
-        onResponderTerminationRequest={() => false}
-        onResponderGrant={onGrant}
-        onResponderMove={onMove}
-        onResponderRelease={onRelease}
-        style={{ flexDirection: 'row', gap, paddingVertical: 4 }}>
-        {fills.map((f, i) => (
-          <BookIcon key={i} fill={f} size={size} color={colors.primary} empty={colors.border} page={colors.surface} />
-        ))}
-      </View>
-      {showValue ? <Text style={{ fontFamily: F.semi, fontSize: 13, color: live == null ? colors.muted : colors.text }}>{label}</Text> : null}
+      <GestureDetector gesture={gesture}>
+        <View
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel={t('common.yourRating')}
+          accessibilityValue={{ min: 0, max: 10, now: live ?? 0, text: label }}
+          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+          onAccessibilityAction={(e) => {
+            if (!onChange) return;
+            const cur = live ?? 0;
+            const next = e.nativeEvent.actionName === 'increment' ? Math.min(10, cur + 0.5) : Math.max(0, cur - 0.5);
+            commit(next === 0 ? null : next);
+          }}
+          style={{ flexDirection: 'row', gap, paddingVertical: 4 }}>
+          {fills.map((f, i) => (
+            <BookIcon key={i} fill={f} size={size} color={colors.primary} empty={colors.border} page={colors.surface} />
+          ))}
+        </View>
+      </GestureDetector>
+      {showValue ? (
+        <Text
+          style={{
+            fontFamily: F.semi,
+            fontSize: 13,
+            color: live == null ? colors.muted : colors.text,
+          }}>
+          {label}
+        </Text>
+      ) : null}
     </View>
   );
 }
