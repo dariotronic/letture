@@ -5,8 +5,6 @@ import { addNote, deleteItem, getMangaByMalId, insertManga, setVolume, updateMan
 import type { MangaStatus } from '@/db/types';
 import type { ImportedBook } from '@/import/goodreads';
 
-import { deleteCustomCover } from './customCover';
-
 /** Raggruppa i volumi di Goodreads per serie: "Vol. 1" e "Vol. 2" diventano un solo manga. */
 export function groupBySeries(rows: ImportedBook[]): Map<string, ImportedBook[]> {
   const groups = new Map<string, ImportedBook[]>();
@@ -75,7 +73,6 @@ export async function importGoodreadsManga(
       const asBook = await db.getFirstAsync<{ id: number; cover_url: string | null }>('SELECT id, cover_url FROM books WHERE goodreads_id = ?', v.goodreadsId);
       if (asBook) {
         await deleteItem(db, 'book', asBook.id);
-        deleteCustomCover(asBook.cover_url);
         moved++;
       }
     }

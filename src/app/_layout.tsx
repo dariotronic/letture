@@ -9,11 +9,18 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DB_NAME, migrate } from '@/db/schema';
+import { installUndo } from '@/db/undo';
 import { AppProvider, useApp } from '@/state/app';
 import { DialogHost } from '@/ui/dialog';
 import { FONT_MAP } from '@/ui/fonts';
+import { ToastHost } from '@/ui/toast';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+async function openDb(db: Parameters<typeof migrate>[0]) {
+  await migrate(db);
+  await installUndo(db);
+}
 
 function Navigator() {
   const { ready, onboarded, theme } = useApp();
@@ -47,6 +54,7 @@ function Navigator() {
           <Stack.Screen name="favorite" />
         </Stack.Protected>
       </Stack>
+      <ToastHost />
       <DialogHost />
     </>
   );
@@ -58,7 +66,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <SQLiteProvider databaseName={DB_NAME} onInit={migrate}>
+        <SQLiteProvider databaseName={DB_NAME} onInit={openDb}>
           <AppProvider>
             <Navigator />
           </AppProvider>

@@ -11,7 +11,7 @@ import { Body, Button, Field, Label, Row, Segmented, Serif, Small } from '@/ui/k
 import { confirm, Sheet } from './shelf';
 
 export function NotesSection({ type, id }: { type: ItemType; id: number }) {
-  const { t, theme, db, bump, lang } = useApp();
+  const { t, theme, db, act, lang } = useApp();
   const { colors } = theme;
   const { data: notes } = useData((d) => listNotes(d, type, id), [type, id]);
   const [open, setOpen] = useState(false);
@@ -26,10 +26,7 @@ export function NotesSection({ type, id }: { type: ItemType; id: number }) {
         <Pressable
           key={n.id}
           onLongPress={async () => {
-            if (await confirm(`${t('common.delete')}?`, t('common.delete'), t('common.cancel'))) {
-              await deleteNote(db, n.id);
-              bump();
-            }
+            if (await confirm(`${t('common.delete')}?`, t('common.delete'), t('common.cancel'))) await act(t('toast.noteDeleted'), () => deleteNote(db, n.id));
           }}
           style={{ backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 16, padding: 16, gap: 8 }}>
           <Row style={{ justifyContent: 'space-between' }}>
@@ -67,11 +64,12 @@ export function NotesSection({ type, id }: { type: ItemType; id: number }) {
           title={t('common.save')}
           disabled={!text.trim()}
           onPress={async () => {
-            await addNote(db, { item_type: type, item_id: id, kind, text: text.trim(), location: where.trim() || null });
+            await act(kind === 'quote' ? t('toast.quoteAdded') : t('toast.noteAdded'), () =>
+              addNote(db, { item_type: type, item_id: id, kind, text: text.trim(), location: where.trim() || null }),
+            );
             setText('');
             setWhere('');
             setOpen(false);
-            bump();
           }}
         />
       </Sheet>

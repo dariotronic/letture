@@ -11,7 +11,7 @@ import { Body, Cover, Field, H1, IconButton, Row, Screen, Serif, Small } from '@
 
 export default function SearchBooks() {
   const params = useLocalSearchParams<{ q?: string }>();
-  const { t, theme, db, bump } = useApp();
+  const { t, theme, db, act } = useApp();
   const [q, setQ] = useState(params.q ?? '');
   const search = useSearch(q, async (query: string) => {
     const rs = await searchBooks(query);
@@ -29,8 +29,7 @@ export default function SearchBooks() {
 
   const add = async (r: BookResult) => {
     const { key: _key, ...book } = r;
-    const id = await insertBook(db, { ...book, enriched: 1, status: 'to_read' });
-    bump();
+    const id = await act(t('toast.added', { title: book.title }), () => insertBook(db, { ...book, enriched: 1, status: 'to_read' }));
     router.replace(`/book/${id}`);
   };
 
@@ -52,7 +51,16 @@ export default function SearchBooks() {
             accessibilityRole="button"
             accessibilityLabel={r.title}
             onPress={() => (r.localId ? router.replace(`/book/${r.localId}`) : add(r))}
-            style={{ flexDirection: 'row', gap: 14, alignItems: 'center', backgroundColor: theme.colors.surface, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: theme.colors.border }}>
+            style={{
+              flexDirection: 'row',
+              gap: 14,
+              alignItems: 'center',
+              backgroundColor: theme.colors.surface,
+              borderRadius: 16,
+              padding: 12,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+            }}>
             <Cover uri={r.cover_url} title={r.title} width={52} />
             <View style={{ flex: 1, gap: 3 }}>
               <Serif numberOfLines={2}>{r.title}</Serif>
