@@ -3,18 +3,19 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { coverOptions } from '@/api/books';
 import { deleteItem, getBook, setBookStatus, updateBook } from '@/db/repo';
-import type { BookStatus } from '@/db/types';
+import type { Book, BookStatus } from '@/db/types';
 import { CoverSheet } from '@/features/CoverSheet';
 import { deleteCustomCover } from '@/features/customCover';
 import { NotesSection } from '@/features/notes';
-import { AddToListSheet, confirm } from '@/features/shelf';
+import { AddToListSheet, confirm, Sheet } from '@/features/shelf';
 import { formatDate } from '@/i18n/strings';
 import { useApp, useData } from '@/state/app';
 import { BookRating } from '@/ui/BookRating';
 import { F } from '@/ui/fonts';
 import { Icon } from '@/ui/Icon';
-import { Body, Button, Chip, Chips, Cover, H2, IconButton, Label, Progress, Row, Serif, Small } from '@/ui/kit';
+import { Body, Button, Chip, Chips, Cover, Field, H2, IconButton, Label, Progress, Row, Serif, Small } from '@/ui/kit';
 
 const STATUSES: BookStatus[] = ['reading', 'to_read', 'read', 'abandoned'];
 
@@ -28,6 +29,7 @@ export default function BookDetail() {
   const [lists, setLists] = useState(false);
   const [page, setPage] = useState<string | null>(null);
   const [coverSheet, setCoverSheet] = useState(false);
+  const [metaSheet, setMetaSheet] = useState(false);
   if (!book) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
   const save = async (patch: Parameters<typeof updateBook>[2]) => {
@@ -92,7 +94,19 @@ export default function BookDetail() {
         </View>
 
         <View style={{ paddingHorizontal: 20, paddingTop: 18, gap: 20 }}>
-          <View style={{ flexDirection: 'row', backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14, paddingVertical: 12 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('book.editInfo')}
+            onPress={() => setMetaSheet(true)}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderWidth: 1,
+              borderRadius: 14,
+              paddingVertical: 12,
+              opacity: pressed ? 0.7 : 1,
+            })}>
             {meta.map(([v, l], i) => (
               <View key={l} style={{ flex: 1, alignItems: 'center', gap: 2, borderLeftWidth: i ? 1 : 0, borderLeftColor: colors.border, paddingHorizontal: 4 }}>
                 <Text numberOfLines={1} style={{ fontFamily: F.bold, fontSize: 14, color: colors.text }}>
@@ -101,7 +115,7 @@ export default function BookDetail() {
                 <Small style={{ fontSize: 11 }}>{l}</Small>
               </View>
             ))}
-          </View>
+          </Pressable>
 
           <Chips>
             {STATUSES.map((s) => (
@@ -135,7 +149,18 @@ export default function BookDetail() {
                     if (Number.isFinite(n)) save({ current_page: Math.min(book.pages ?? n, Math.max(0, n)) });
                     setPage(null);
                   }}
-                  style={{ flex: 1, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, textAlign: 'center', fontFamily: F.semi, fontSize: 16, color: colors.text }}
+                  style={{
+                    flex: 1,
+                    height: 44,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    backgroundColor: colors.surface,
+                    textAlign: 'center',
+                    fontFamily: F.semi,
+                    fontSize: 16,
+                    color: colors.text,
+                  }}
                 />
                 <IconButton name="plus" label="+10" onPress={() => save({ current_page: Math.min(book.pages ?? 0, (book.current_page ?? 0) + 10) })} />
               </Row>
@@ -189,7 +214,60 @@ export default function BookDetail() {
         </View>
       </ScrollView>
       <AddToListSheet visible={lists} onClose={() => setLists(false)} type="book" id={book.id} />
-      <CoverSheet visible={coverSheet} onClose={() => setCoverSheet(false)} book={book} onSet={(url) => save({ cover_url: url })} />
+      <CoverSheet
+        visible={coverSheet}
+        onClose={() => setCoverSheet(false)}
+        current={book.cover_url}
+        fileKey={`book-${book.id}`}
+        loadOptions={() => coverOptions(book)}
+        onSet={(url) => save({ cover_url: url })}
+      />
+      {metaSheet ? <MetaSheet book={book} onClose={() => setMetaSheet(false)} onSave={save} /> : null}
     </SafeAreaView>
+  );
+}
+
+/** Modifica a mano di uscita, pagine, lingua ed editore. */
+function MetaSheet({ book, onClose, onSave }: { book: Book; onClose: () => void; onSave: (patch: Partial<Book>) => Promise<void> }) {
+  const { t } = useApp();
+  const [year, setYear] = useState(String(book.original_year ?? book.year ?? ''));
+  const [pages, setPages] = useState(book.pages ? String(book.pages) : '');
+  const [language, setLanguage] = useState(book.language ?? '');
+  const [publisher, setPublisher] = useState(book.publisher ?? '');
+  const num = (v: string) => {
+    const n = parseInt(v.replace(/\D/g, ''), 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+
+  return (
+    <Sheet visible onClose={onClose} title={t('book.editInfo')}>
+      <Row gap={12}>
+        <View style={{ flex: 1 }}>
+          <Field label={t('common.year')} value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Field label={t('common.pages')} value={pages} onChangeText={setPages} keyboardType="number-pad" maxLength={5} />
+        </View>
+      </Row>
+      <Field label={t('common.language')} value={language} onChangeText={setLanguage} placeholder="it, en, ja…" autoCapitalize="none" autoCorrect={false} maxLength={12} />
+      <Field label={t('common.publisher')} value={publisher} onChangeText={setPublisher} autoCapitalize="words" />
+      <Button
+        title={t('common.save')}
+        onPress={async () => {
+          const y = num(year);
+          const p = num(pages);
+          // L'anno mostrato è quello della prima uscita: è quello che si modifica.
+          await onSave({
+            original_year: y,
+            ...(y ? {} : { year: null }),
+            pages: p,
+            current_page: p && book.current_page && book.current_page > p ? p : book.current_page,
+            language: language.trim().toLowerCase() || null,
+            publisher: publisher.trim() || null,
+          });
+          onClose();
+        }}
+      />
+    </Sheet>
   );
 }
