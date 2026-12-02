@@ -1,13 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { coverOptions } from '@/api/books';
 import { deleteItem, getBook, setBookStatus, updateBook } from '@/db/repo';
 import type { Book, BookStatus } from '@/db/types';
+import { moveBookToManga } from '@/features/convert';
 import { CoverSheet } from '@/features/CoverSheet';
-import { deleteCustomCover } from '@/features/customCover';
 import { NotesSection } from '@/features/notes';
 import { AddToListSheet, confirm, Sheet } from '@/features/shelf';
 import { formatDate } from '@/i18n/strings';
@@ -22,7 +22,7 @@ const STATUSES: BookStatus[] = ['reading', 'to_read', 'read', 'abandoned'];
 export default function BookDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookId = Number(id);
-  const { t, theme, db, bump, lang } = useApp();
+  const { t, theme, db, act, lang } = useApp();
   const { colors } = theme;
   const { data: book } = useData((d) => getBook(d, bookId), [bookId]);
   const [tab, setTab] = useState<'notes' | 'plot'>('notes');
@@ -30,12 +30,15 @@ export default function BookDetail() {
   const [page, setPage] = useState<string | null>(null);
   const [coverSheet, setCoverSheet] = useState(false);
   const [metaSheet, setMetaSheet] = useState(false);
+  const [moving, setMoving] = useState(false);
+  // Il libro non c'è più (eliminato, spostato o aggiunta annullata): si torna indietro.
+  useEffect(() => {
+    if (book === null && router.canGoBack()) router.back();
+  }, [book]);
   if (!book) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
-  const save = async (patch: Parameters<typeof updateBook>[2]) => {
-    await updateBook(db, book.id, patch);
-    bump();
-  };
+  const save = (patch: Parameters<typeof updateBook>[2], message: string) => act(message, () => updateBook(db, book.id, patch));
+  const num = (v: number) => (lang === 'it' ? String(v).replace('.', ',') : String(v));
   const pct = book.pages && book.current_page ? book.current_page / book.pages : 0;
   const meta = [
     [String(book.original_year ?? book.year ?? '—'), t('common.year')],
@@ -55,9 +58,7 @@ export default function BookDetail() {
               label={t('common.delete')}
               onPress={async () => {
                 if (await confirm(t('book.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
-                  await deleteItem(db, 'book', book.id);
-                  deleteCustomCover(book.cover_url);
-                  bump();
+                  await act(t('toast.deleted', { title: book.title }), () => deleteItem(db, 'book', book.id));
                   router.back();
                 }
               }}
@@ -123,10 +124,7 @@ export default function BookDetail() {
                 key={s}
                 label={t(`book.statusOne.${s}`)}
                 active={book.status === s}
-                onPress={async () => {
-                  await setBookStatus(db, book, s);
-                  bump();
-                }}
+                onPress={() => act(t('toast.status', { s: t(`book.statusOne.${s}`) }), () => setBookStatus(db, book, s))}
               />
             ))}
           </Chips>
@@ -138,7 +136,14 @@ export default function BookDetail() {
                 <Small>{Math.round(pct * 100)}%</Small>
               </Row>
               <Row gap={10}>
-                <IconButton name="minus" label="-10" onPress={() => save({ current_page: Math.max(0, (book.current_page ?? 0) - 10) })} />
+                <IconButton
+                  name="minus"
+                  label="-10"
+                  onPress={() => {
+                    const n = Math.max(0, (book.current_page ?? 0) - 10);
+                    save({ current_page: n }, t('toast.page', { n }));
+                  }}
+                />
                 <TextInput
                   accessibilityLabel={t('book.currentPage')}
                   keyboardType="number-pad"
@@ -146,7 +151,10 @@ export default function BookDetail() {
                   onChangeText={setPage}
                   onEndEditing={() => {
                     const n = parseInt(page ?? '', 10);
-                    if (Number.isFinite(n)) save({ current_page: Math.min(book.pages ?? n, Math.max(0, n)) });
+                    if (Number.isFinite(n) && n !== book.current_page) {
+                      const p = Math.min(book.pages ?? n, Math.max(0, n));
+                      save({ current_page: p }, t('toast.page', { n: p }));
+                    }
                     setPage(null);
                   }}
                   style={{
@@ -162,7 +170,14 @@ export default function BookDetail() {
                     color: colors.text,
                   }}
                 />
-                <IconButton name="plus" label="+10" onPress={() => save({ current_page: Math.min(book.pages ?? 0, (book.current_page ?? 0) + 10) })} />
+                <IconButton
+                  name="plus"
+                  label="+10"
+                  onPress={() => {
+                    const n = Math.min(book.pages ?? 0, (book.current_page ?? 0) + 10);
+                    save({ current_page: n }, t('toast.page', { n }));
+                  }}
+                />
               </Row>
               <Progress value={pct} />
               <Small>{t('book.progress', { page: book.current_page ?? 0, total: book.pages })}</Small>
@@ -171,7 +186,7 @@ export default function BookDetail() {
 
           <View style={{ gap: 6 }}>
             <Label>{t('common.yourRating')}</Label>
-            <BookRating value={book.rating} onChange={(v) => save({ rating: v })} />
+            <BookRating value={book.rating} onChange={(v) => save({ rating: v }, v ? t('toast.rating', { v: num(v) }) : t('toast.ratingRemoved'))} />
             {book.finished_at ? <Small>{t('book.finishedOn', { date: formatDate(book.finished_at, lang) })}</Small> : null}
           </View>
 
@@ -204,6 +219,22 @@ export default function BookDetail() {
           )}
 
           <Button kind="secondary" title={t('lists.addTo')} onPress={() => setLists(true)} />
+          <Button
+            kind="ghost"
+            small
+            icon="manga"
+            title={t('book.moveToManga')}
+            loading={moving}
+            onPress={async () => {
+              setMoving(true);
+              try {
+                const mangaId = await act(t('toast.movedToManga'), () => moveBookToManga(db, book));
+                router.replace(`/manga/${mangaId}`);
+              } catch {
+                setMoving(false);
+              }
+            }}
+          />
           {book.contributors.length ? <Small>{book.contributors.join(', ')}</Small> : null}
           {book.isbn13 || book.isbn ? (
             <Row gap={6}>
@@ -220,15 +251,15 @@ export default function BookDetail() {
         current={book.cover_url}
         fileKey={`book-${book.id}`}
         loadOptions={() => coverOptions(book)}
-        onSet={(url) => save({ cover_url: url })}
+        onSet={(url) => save({ cover_url: url }, url ? t('toast.cover') : t('toast.coverRemoved'))}
       />
-      {metaSheet ? <MetaSheet book={book} onClose={() => setMetaSheet(false)} onSave={save} /> : null}
+      {metaSheet ? <MetaSheet book={book} onClose={() => setMetaSheet(false)} onSave={(patch) => save(patch, t('toast.info'))} /> : null}
     </SafeAreaView>
   );
 }
 
 /** Modifica a mano di uscita, pagine, lingua ed editore. */
-function MetaSheet({ book, onClose, onSave }: { book: Book; onClose: () => void; onSave: (patch: Partial<Book>) => Promise<void> }) {
+function MetaSheet({ book, onClose, onSave }: { book: Book; onClose: () => void; onSave: (patch: Partial<Book>) => Promise<unknown> }) {
   const { t } = useApp();
   const [year, setYear] = useState(String(book.original_year ?? book.year ?? ''));
   const [pages, setPages] = useState(book.pages ? String(book.pages) : '');
