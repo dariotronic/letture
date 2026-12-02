@@ -6,14 +6,16 @@ import { exportBackup, importBooks, importManga, isBackup, restoreBackup } from 
 import { parseGoodreadsCsv, type ImportedBook } from '@/import/goodreads';
 import { malBytesToXml, parseMalXml, type ImportedManga } from '@/import/mal';
 
-async function pick(types: string[]): Promise<File | null> {
-  const r = await DocumentPicker.getDocumentAsync({ type: types, copyToCacheDirectory: true });
+// Nessun filtro sul tipo: su Android i MIME di .gz/.csv cambiano da un file manager all'altro
+// e alcuni nascondono il file giusto. Il contenuto viene controllato dopo la scelta.
+async function pick(): Promise<File | null> {
+  const r = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
   if (r.canceled) return null;
   return new File(r.assets[0].uri);
 }
 
 export async function pickGoodreads(): Promise<ImportedBook[] | null> {
-  const f = await pick(['text/csv', 'text/comma-separated-values', 'text/plain', 'application/octet-stream', '*/*']);
+  const f = await pick();
   if (!f) return null;
   const books = parseGoodreadsCsv(await f.text());
   if (books.length === 0) throw new Error('invalid');
@@ -21,7 +23,7 @@ export async function pickGoodreads(): Promise<ImportedBook[] | null> {
 }
 
 export async function pickMal(): Promise<ImportedManga[] | null> {
-  const f = await pick(['application/gzip', 'application/x-gzip', 'text/xml', 'application/xml', '*/*']);
+  const f = await pick();
   if (!f) return null;
   const list = parseMalXml(malBytesToXml(f.bytesSync()));
   if (list.length === 0) throw new Error('invalid');
@@ -42,7 +44,7 @@ export async function saveBackup(db: SQLiteDatabase): Promise<boolean> {
 }
 
 export async function pickBackup(): Promise<Awaited<ReturnType<typeof exportBackup>> | null> {
-  const f = await pick(['application/json', '*/*']);
+  const f = await pick();
   if (!f) return null;
   let parsed: unknown;
   try {
