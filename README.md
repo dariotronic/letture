@@ -1,15 +1,74 @@
 # Letture
 
-Letture is an Android app for tracking what you read: books and manga, with ratings, notes, readlists and a yearly archive. It replaces Goodreads and imports from MyAnimeList. Everything is stored on the phone.
+**Il tuo diario di lettura: libri, fumetti e manga, tutto sul telefono.**
 
-It is distributed only through GitHub Releases. There is no Play Store build. The app checks for a new release when it starts and when it comes back to the foreground, then downloads and installs it itself. The check follows GitHub's API rules: conditional requests with ETag, no requests while GitHub asks to wait (`Retry-After`, `X-RateLimit-Remaining: 0`), and at most one automatic check per minute.
+🇮🇹 [Italiano](#italiano) · 🇬🇧 [English](#english) · 🛠️ [Developers](#developers)
 
-## Install
+---
 
-1. Download the latest `letture-vX.Y.Z.apk` from [Releases](https://github.com/dariotronic/letture/releases/latest).
-2. Open it on the phone and allow installs from that source.
+## Italiano
 
-## Working on it from a new PC
+Letture è un'app Android per tenere traccia di quello che leggi. È gratuita, non ha pubblicità, non chiede di creare un account e non manda i tuoi dati da nessuna parte: restano sul tuo telefono.
+
+### Cosa puoi fare
+
+- 📚 **Libri**: cerca un titolo o inquadra il codice a barre, segna a che pagina sei (con i numeri o trascinando la barra), dai un voto, scrivi note e citazioni.
+- 💬 **Fumetti e graphic novel**: segui le serie volume per volume, oppure segna una graphic novel come letta in un tocco.
+- 🎴 **Manga**: segna i volumi letti e quelli che hai sullo scaffale, e la home ti propone il prossimo da leggere.
+- 🗂️ **Liste** per organizzare quello che vuoi, e un **archivio** con tutto quello che hai letto anno per anno.
+- 🎨 Colori dell'app presi dalla copertina del tuo libro preferito, tema chiaro o scuro.
+- 🔀 Ti servono solo i libri? Nelle impostazioni puoi spegnere le sezioni che non usi. I dati restano e li ritrovi se le riaccendi.
+- 📥 **Importa** la tua libreria da Goodreads (manga e fumetti vengono riconosciuti e spostati nelle loro sezioni) e la tua lista da MyAnimeList.
+- 💾 **Backup** in un file che salvi dove vuoi, per passare a un altro telefono.
+
+### Come installarla
+
+1. Dal telefono apri l'[ultima versione](https://github.com/dariotronic/letture/releases/latest) e scarica il file `letture-vX.Y.Z.apk`.
+2. Aprilo. Android ti chiederà di permettere l'installazione da questa fonte (il browser o l'app File): consenti e installa.
+3. Fatto. Le versioni successive te le propone l'app stessa: un tocco e si aggiorna.
+
+L'app non è sul Play Store e funziona solo su Android.
+
+### Da dove arrivano i dati
+
+Le ricerche usano archivi aperti o gratuiti che non chiedono chiavi né account: Open Library e Apple Books per i libri, Apple Books e il Grand Comics Database per i fumetti, AniList per i manga. Ricevono solo il testo che cerchi.
+
+---
+
+## English
+
+Letture is an Android app to keep track of what you read. It is free, has no ads, needs no account and never sends your data anywhere: everything stays on your phone.
+
+### What you can do
+
+- 📚 **Books**: search a title or scan the barcode, track your page (by typing it or dragging the bar), rate, write notes and quotes.
+- 💬 **Comics and graphic novels**: follow series volume by volume, or mark a graphic novel as read in one tap.
+- 🎴 **Manga**: mark the volumes you read and the ones on your shelf; the home screen suggests the next one.
+- 🗂️ **Lists** to organise anything, and an **archive** of everything you read, year by year.
+- 🎨 App colours taken from the cover of your favourite book, light or dark theme.
+- 🔀 Only reading books? Turn off the sections you don't use in the settings. Your data stays there for when you turn them back on.
+- 📥 **Import** your Goodreads library (manga and comics are recognised and moved to their sections) and your MyAnimeList list.
+- 💾 **Backup** to a file you keep wherever you like, to move to a new phone.
+
+### How to install
+
+1. On your phone, open the [latest release](https://github.com/dariotronic/letture/releases/latest) and download `letture-vX.Y.Z.apk`.
+2. Open it. Android asks you to allow installs from that source (your browser or Files app): allow it and install.
+3. Done. The app offers new versions itself: one tap and it updates.
+
+The app is not on the Play Store and runs on Android only.
+
+### Where the data comes from
+
+Searches use open or free catalogues that need no keys or accounts: Open Library and Apple Books for books, Apple Books and the Grand Comics Database for comics, AniList for manga. They only receive the text you search for.
+
+---
+
+## Developers
+
+Letture is an Expo (React Native) app. It is distributed only through GitHub Releases. The app checks for a new release when it starts and when it comes back to the foreground, then downloads and installs it itself. The check follows GitHub's API rules: conditional requests with ETag, no requests while GitHub asks to wait (`Retry-After`, `X-RateLimit-Remaining: 0`), and at most one automatic check per minute.
+
+### Working on it from a new PC
 
 You need Node 22, JDK 17 and the Android SDK. Android Studio is the easiest way to get the SDK.
 
@@ -18,12 +77,6 @@ git clone https://github.com/dariotronic/letture.git
 cd letture
 git checkout develop
 npm ci
-```
-
-Optional: to search books, put a Google Books API key in `.env.local`. Without it the app uses Open Library, which has fewer Italian editions.
-
-```
-EXPO_PUBLIC_GOOGLE_BOOKS_KEY=...
 ```
 
 Run it on a phone connected over USB debugging:
@@ -40,7 +93,7 @@ npm run lint && npm run typecheck && npm test
 
 The `android/` folder is generated by `npx expo prebuild` and is not committed. Native settings live in [app.config.ts](app.config.ts) and [plugins/](plugins/).
 
-## Branches and releases
+### Branches and releases
 
 - `develop`: day-to-day work. Each push runs lint, typecheck and tests ([ci.yml](.github/workflows/ci.yml)).
 - `main`: releases. Each push builds a signed APK and publishes a GitHub Release ([release.yml](.github/workflows/release.yml)).
@@ -57,7 +110,7 @@ If no `feat`/`fix` commits landed since the last release, nothing is published. 
 
 To release, open a pull request from `develop` into `main` and merge it.
 
-## Signing
+### Signing
 
 Every release must be signed with the same key. Android refuses to install an update signed with a different one, and the user would have to uninstall the app and lose their data.
 
@@ -69,7 +122,7 @@ The keystore is never committed. CI reads it from these repository secrets:
 | `ANDROID_KEYSTORE_PASSWORD` | keystore password |
 | `ANDROID_KEY_ALIAS` | key alias |
 | `ANDROID_KEY_PASSWORD` | key password |
-| `GOOGLE_BOOKS_KEY` | optional, Google Books API key |
+| `GOOGLE_BOOKS_KEY` | optional, Google Books API key (used only for ISBNs the other sources don't know) |
 
 To build a signed APK locally, set the same values as environment variables (`LETTURE_KEYSTORE` is the path to the file, the others are `LETTURE_KEYSTORE_PASSWORD`, `LETTURE_KEY_ALIAS` and `LETTURE_KEY_PASSWORD`), then run:
 
@@ -80,10 +133,12 @@ cd android && ./gradlew assembleRelease
 
 Without those variables the release build is signed with the debug key. That is fine for trying it out, but it cannot update a phone that has the official release installed.
 
-## Data
+### Data sources
 
-- Books: Google Books, with Open Library as fallback. Covers also come from Apple Books.
+- Books: Open Library and Apple Books, searched together and ranked by the app (title match, author named in the query, agreement between sources, language, cover). Both limit requests per device rather than through a shared daily quota, so results stay consistent. Google Books is only a last resort for ISBNs.
+- Comics: Apple Books (comics category), with volumes grouped into series. The [Grand Comics Database](https://www.comics.org) fills in series Apple doesn't have; without an account it allows 30 requests per hour, so the app makes one request per search and asks for covers and credits only when a result is opened.
 - Manga: AniList, with Jikan (MyAnimeList) as fallback. A volume's ISBN is resolved to its series through Open Library.
-- Goodreads exports mix books and manga: titles from manga publishers are proposed as manga before importing, grouped by series.
-- Covers for books and manga can be replaced with a photo, a gallery image or an alternative found online.
+- Comics and manga share one table (`manga.kind` is `manga` or `comic`), the same detail screen and the same volume grid.
+- Goodreads exports mix books, manga and comics: titles from manga or comics publishers are proposed for their sections before importing, grouped by series.
+- Covers for books, comics and manga can be replaced with a photo, a gallery image or an alternative found online.
 - Backup: Profile → Export backup writes a JSON file to a folder you choose. Restore backup reads it back.
