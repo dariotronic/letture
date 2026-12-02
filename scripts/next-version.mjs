@@ -3,6 +3,7 @@
 //   feat:            → minor
 //   fix: / perf: ... → patch
 //   feat!: / BREAKING CHANGE → major
+//   "Release-As: X.Y.Z" nel corpo di un commit → quella versione, se è più alta (per esempio 1.0.0)
 // Senza tag precedenti usa la versione di package.json.
 // Stampa "version=X.Y.Z" e "release=true|false" (formato GITHUB_OUTPUT).
 import { execFileSync } from 'node:child_process';
@@ -41,6 +42,18 @@ let [major, minor, patch] = lastTag.replace(/^v/, '').split('.').map(Number);
 if (bump === 3) [major, minor, patch] = [major + 1, 0, 0];
 else if (bump === 2) [minor, patch] = [minor + 1, 0];
 else if (bump === 1) patch += 1;
+
+// Versione scelta a mano: vale solo se è più alta di quella calcolata.
+const asNum = (v) => v[0] * 1e6 + v[1] * 1e3 + v[2];
+for (const c of commits) {
+  const m = c.match(/^Release-As:\s*v?(\d+)\.(\d+)\.(\d+)\s*$/m);
+  if (!m) continue;
+  const wanted = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (asNum(wanted) > asNum([major, minor, patch])) {
+    [major, minor, patch] = wanted;
+    bump = Math.max(bump, 1);
+  }
+}
 
 console.log(`version=${major}.${minor}.${patch}`);
 console.log(`release=${bump > 0}`);
