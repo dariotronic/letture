@@ -1,6 +1,8 @@
 import type { NewManga } from '@/db/repo';
 
+import { coverOptions, isIsbn, lookupIsbn, type CoverOption } from './books';
 import { getJson, rateLimited } from './http';
+import { splitVolume } from './match';
 
 /**
  * Fonte principale: AniList (GraphQL, collega ogni opera al suo id MyAnimeList).
@@ -171,4 +173,31 @@ export async function fetchMangaByMalId(malId: number): Promise<MangaResult | nu
   } catch {
     return null;
   }
+}
+
+/** Il risultato più probabile per il titolo di una serie, preferendo i manga veri e propri. */
+export async function bestMangaMatch(title: string): Promise<MangaResult | null> {
+  const rs = await searchManga(title).catch(() => []);
+  return rs.find((r) => r.type === 'Manga') ?? rs[0] ?? null;
+}
+
+/** Da un ISBN (codice a barre di un volume) alla serie e al numero del volume. */
+export async function mangaFromIsbn(isbn: string): Promise<{ series: string; volume: number | null; cover: string | null } | null> {
+  if (!isIsbn(isbn)) return null;
+  const ed = await lookupIsbn(isbn);
+  if (!ed) return null;
+  const { series, volume } = splitVolume(ed.title);
+  return { series, volume, cover: ed.cover };
+}
+
+/** Copertine alternative per un manga: quelle di AniList e quelle delle edizioni in libreria (anche italiane). */
+export async function mangaCoverOptions(m: { title: string; title_en: string | null; authors: string[] }): Promise<CoverOption[]> {
+  const [ani, editions] = await Promise.all([
+    searchManga(m.title).catch(() => [] as MangaResult[]),
+    coverOptions({ title: m.title_en ?? m.title, authors: m.authors, isbn: null, isbn13: null }).catch(() => [] as CoverOption[]),
+  ]);
+  const out: CoverOption[] = [];
+  for (const r of ani.slice(0, 6)) if (r.cover_url && !out.some((o) => o.url === r.cover_url)) out.push({ url: r.cover_url, label: `AniList · ${r.title}` });
+  for (const o of editions) if (!out.some((x) => x.url === o.url)) out.push(o);
+  return out.slice(0, 24);
 }

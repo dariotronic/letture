@@ -1,4 +1,4 @@
-import { authorMatches, mainTitle, titleMatches } from '../match';
+import { authorMatches, mainTitle, splitVolume, titleMatches } from '../match';
 
 describe('titleMatches', () => {
   it('ignora sottotitoli, serie, accenti e articoli', () => {
@@ -20,5 +20,21 @@ describe('authorMatches', () => {
     expect(authorMatches(['Umberto Eco'], 'Eco, Umberto')).toBe(true);
     expect(authorMatches(['Italo Calvino'], 'Elsa Morante')).toBe(false);
     expect(authorMatches([], 'chiunque')).toBe(true);
+  });
+});
+
+describe('splitVolume', () => {
+  it.each([
+    ['Mujina into the Deep, Vol. 1', 'Mujina into the Deep', 1],
+    ['I diari della Speziale, Vol. 1', 'I diari della Speziale', 1],
+    ['薬屋のひとりごと 1', '薬屋のひとりごと', 1],
+    ['Vagabond n. 12', 'Vagabond', 12],
+    ['Monster #3', 'Monster', 3],
+    ['Pluto (Vol. 8)', 'Pluto', 8],
+    ['I diari della speziale. Con Diario (Vol. 1)', 'I diari della speziale. Con Diario', 1],
+    ['Dune', 'Dune', null],
+    ['Fahrenheit 451', 'Fahrenheit 451', null],
+  ])('%s', (title, series, volume) => {
+    expect(splitVolume(title)).toEqual({ series, volume });
   });
 });

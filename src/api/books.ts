@@ -76,26 +76,13 @@ function fromOpenLibrary(d: OLDoc): BookResult {
   };
 }
 
-// Chiave Google Books: quella inserita nelle impostazioni vale più di quella del build.
-let userGoogleKey: string | null = null;
-export function setGoogleBooksKey(key: string | null) {
-  userGoogleKey = key?.trim() || null;
-}
-export const googleBooksKey = () => userGoogleKey ?? process.env.EXPO_PUBLIC_GOOGLE_BOOKS_KEY ?? null;
+// Chiave Google Books facoltativa, messa nel build dal segreto GOOGLE_BOOKS_KEY.
+const googleBooksKey = () => process.env.EXPO_PUBLIC_GOOGLE_BOOKS_KEY || null;
 
-/** Prova una chiave: true se Google la accetta. */
-export async function testGoogleBooksKey(key: string): Promise<boolean> {
-  try {
-    const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:9788804668237&maxResults=1&key=${encodeURIComponent(key.trim())}`);
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
+export const isIsbn = (q: string) => /^(97[89])?\d{9}[\dXx]$/.test(q.replace(/[-\s]/g, ''));
 
 export async function searchGoogleBooks(q: string, lang?: string): Promise<BookResult[]> {
-  const isbn = q.replace(/[-\s]/g, '');
-  const query = /^\d{9}[\dXx]$|^\d{13}$/.test(isbn) ? `isbn:${isbn}` : q;
+  const query = isIsbn(q) ? `isbn:${q.replace(/[-\s]/g, '')}` : q;
   const key = googleBooksKey();
   const url =
     `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=20&printType=books` +
@@ -222,4 +209,23 @@ export async function coverOptions(b: BookRef): Promise<CoverOption[]> {
   for (const r of google) if (authorMatches(b.authors, (r.authors ?? []).join(' '))) add(r.cover_url, `Google · ${[r.publisher, r.year].filter(Boolean).join(' ')}`);
   for (const r of ol) if (authorMatches(b.authors, (r.authors ?? []).join(' '))) add(r.cover_url, `Open Library · ${[r.publisher, r.year].filter(Boolean).join(' ')}`);
   return out.slice(0, 24);
+}
+
+/** Titolo (e copertina) di un'edizione a partire dall'ISBN, da qualunque fonte lo conosca. */
+export async function lookupIsbn(raw: string): Promise<{ title: string; authors: string[]; cover: string | null } | null> {
+  const isbn = raw.replace(/[-\s]/g, '');
+  type OLEdition = { title?: string; subtitle?: string; notes?: string | { value: string } };
+  const ed = await getJson<OLEdition>(`https://openlibrary.org/isbn/${isbn}.json`).catch(() => null);
+  const olCover = `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`;
+  if (ed?.title) {
+    const hasCover = await exists(`${olCover}?default=false`);
+    return { title: ed.title, authors: [], cover: hasCover ? olCover : null };
+  }
+  const g = (await searchGoogleBooks(isbn).catch(() => []))[0];
+  if (g) return { title: g.title, authors: g.authors ?? [], cover: g.cover_url ?? null };
+  const ol = (await searchOpenLibrary(`isbn:${isbn}`).catch(() => []))[0];
+  if (ol) return { title: ol.title, authors: ol.authors ?? [], cover: ol.cover_url ?? null };
+  const ap = (await appleSearch(`https://itunes.apple.com/lookup?isbn=${isbn}&country=it`).catch(() => []))[0];
+  if (ap?.trackName) return { title: ap.trackName, authors: ap.artistName ? [ap.artistName] : [], cover: ap.artworkUrl100 ? bigArtwork(ap.artworkUrl100) : null };
+  return null;
 }

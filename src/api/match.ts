@@ -36,3 +36,26 @@ export function authorMatches(wanted: string[], found: string): boolean {
     return !!last && f.includes(last);
   });
 }
+
+/**
+ * Separa serie e numero di volume nel titolo di un singolo volume:
+ * "Mujina into the Deep, Vol. 1" → { series: "Mujina into the Deep", volume: 1 }
+ * "薬屋のひとりごと 1", "Vagabond n. 12", "Monster #3", "Pluto (Vol. 8)" funzionano allo stesso modo.
+ */
+export function splitVolume(title: string): { series: string; volume: number | null } {
+  const t = title.replace(/\s*\((Italian|English) Edition\)\s*$/i, '').trim();
+  const patterns = [
+    /^(.*?)[\s,.:–-]*\(?\b(?:vol(?:ume)?|tome|band|n|nr|no)\.?\s*(\d{1,3})\)?\s*(?:[:–-].*)?$/i,
+    /^(.*?)[\s,]*#\s*(\d{1,3})\)?\s*$/,
+    /^(.*?\S)\s+(\d{1,3})$/,
+  ];
+  for (const [i, re] of patterns.entries()) {
+    const m = t.match(re);
+    if (m && m[1].trim()) {
+      const n = parseInt(m[2], 10);
+      // Un numero nudo in fondo ("Fahrenheit 451") vale come volume solo se piccolo.
+      if (n > 0 && n < (i === 2 ? 200 : 500)) return { series: m[1].replace(/[\s,.:(–-]+$/, '').trim(), volume: n };
+    }
+  }
+  return { series: t, volume: null };
+}

@@ -1,9 +1,10 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
-import { searchManga, type MangaResult } from '@/api/manga';
-import { getMangaByMalId, insertManga } from '@/db/repo';
+import { isIsbn } from '@/api/books';
+import { mangaFromIsbn, searchManga, type MangaResult } from '@/api/manga';
+import { getMangaByMalId, insertManga, setVolume } from '@/db/repo';
 import { useSearch } from '@/features/useSearch';
 import { useApp } from '@/state/app';
 import { Icon } from '@/ui/Icon';
@@ -12,18 +13,33 @@ import { Body, Cover, Field, H1, IconButton, Row, Screen, Serif, Small } from '@
 export default function SearchManga() {
   const { t, theme, db, bump } = useApp();
   const { colors } = theme;
-  const [q, setQ] = useState('');
+  const params = useLocalSearchParams<{ q?: string }>();
+  const [q, setQ] = useState(params.q ?? '');
   const search = useSearch(q, async (query: string) => {
-    const rs = await searchManga(query);
+    // Un ISBN è il codice di un singolo volume: si risale alla serie e al numero.
+    const fromIsbn = isIsbn(query) ? await mangaFromIsbn(query) : null;
+    if (isIsbn(query) && !fromIsbn) return [];
+    const rs = await searchManga(fromIsbn?.series ?? query);
     return Promise.all(
-      rs.map(async (r): Promise<MangaResult & { localId?: number }> => ({ ...r, localId: r.mal_id ? (await getMangaByMalId(db, r.mal_id))?.id : undefined })),
+      rs.map(async (r): Promise<MangaResult & { localId?: number; isbnSeries?: string; isbnVolume?: number | null }> => ({
+        ...r,
+        localId: r.mal_id ? (await getMangaByMalId(db, r.mal_id))?.id : undefined,
+        isbnSeries: fromIsbn?.series,
+        isbnVolume: fromIsbn?.volume,
+      })),
     );
   });
   const { results, loading, error, query: dq } = search;
+  const isbnInfo = results?.[0]?.isbnSeries ? { series: results[0].isbnSeries, volume: results[0].isbnVolume ?? null } : null;
 
-  const add = async (r: MangaResult) => {
-    const { type: _type, ...m } = r;
-    const id = await insertManga(db, { ...m, status: 'planned', enriched: 1 });
+  const open = async (r: MangaResult & { localId?: number; isbnVolume?: number | null }) => {
+    let id = r.localId;
+    if (!id) {
+      const { type: _type, ...m } = r;
+      id = await insertManga(db, { ...m, status: 'planned', enriched: 1 });
+    }
+    // Chi scansiona il codice di un volume ce l'ha in mano: lo segna come posseduto.
+    if (r.isbnVolume) await setVolume(db, id, r.isbnVolume, { owned: true });
     bump();
     router.replace(`/manga/${id}`);
   };
@@ -32,22 +48,36 @@ export default function SearchManga() {
 
   return (
     <Screen>
-      <Row>
+      <Row style={{ justifyContent: 'space-between' }}>
         <IconButton name="back" label="Indietro" onPress={() => router.back()} />
+        <IconButton name="scan" label={t('books.scan')} onPress={() => router.replace({ pathname: '/scan', params: { kind: 'manga' } })} />
       </Row>
       <H1>{t('manga.search')}</H1>
       <Field value={q} onChangeText={setQ} placeholder={t('manga.searchPlaceholder')} autoFocus returnKeyType="search" autoCorrect={false} />
       {loading ? <ActivityIndicator color={colors.primary} /> : null}
       {error ? <Body muted>{t('common.error')}</Body> : null}
-      {results && !loading ? <Small>{t('manga.results', { n: results.length, q: dq })}</Small> : null}
+      {isbnInfo && !loading ? (
+        <Small muted={false}>{isbnInfo.volume ? t('manga.isbnFoundVol', { title: isbnInfo.series, n: isbnInfo.volume }) : t('manga.isbnFound', { title: isbnInfo.series })}</Small>
+      ) : null}
+      {results && !loading && isIsbn(dq) && !isbnInfo ? <Body muted>{t('manga.isbnNotFound')}</Body> : null}
+      {results && !loading && !isIsbn(dq) ? <Small>{t('manga.results', { n: results.length, q: dq })}</Small> : null}
       <View style={{ gap: 10 }}>
         {results?.map((r, i) => (
           <Pressable
             key={`${r.mal_id ?? 'x'}-${i}`}
             accessibilityRole="button"
             accessibilityLabel={r.title}
-            onPress={() => (r.localId ? router.replace(`/manga/${r.localId}`) : add(r))}
-            style={{ flexDirection: 'row', gap: 14, alignItems: 'center', backgroundColor: colors.surface, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: colors.border }}>
+            onPress={() => open(r)}
+            style={{
+              flexDirection: 'row',
+              gap: 14,
+              alignItems: 'center',
+              backgroundColor: colors.surface,
+              borderRadius: 16,
+              padding: 12,
+              borderWidth: 1,
+              borderColor: colors.border,
+            }}>
             <Cover uri={r.cover_url} title={r.title} width={56} />
             <View style={{ flex: 1, gap: 3 }}>
               <Serif numberOfLines={2}>{r.title}</Serif>
