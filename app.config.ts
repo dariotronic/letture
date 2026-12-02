@@ -34,6 +34,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-sqlite',
     ['expo-localization', { supportedLocales: ['it', 'en'] }],
     ['expo-camera', { cameraPermission: 'Letture usa la fotocamera per leggere il codice ISBN dei libri.', recordAudioAndroid: false }],
+    ['expo-image-picker', { photosPermission: false, microphonePermission: false, cameraPermission: 'Letture usa la fotocamera per fotografare le copertine.' }],
     './plugins/withReleaseSigning.js',
   ],
   experiments: { typedRoutes: true, reactCompiler: true },

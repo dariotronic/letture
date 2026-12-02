@@ -1,0 +1,79 @@
+import { Directory, File, Paths } from 'expo-file-system';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
+
+/** Copertine scelte dall'utente (foto o galleria): vivono nei documenti dell'app. */
+const DIR_NAME = 'covers';
+
+function coversDir(): Directory {
+  const dir = new Directory(Paths.document, DIR_NAME);
+  if (!dir.exists) dir.create({ intermediates: true });
+  return dir;
+}
+
+export function isCustomCover(url: string | null | undefined): boolean {
+  return !!url && url.startsWith('file:') && url.includes(`/${DIR_NAME}/`);
+}
+
+/** Nome del file di una copertina personalizzata (per il backup). */
+export function customCoverName(url: string): string {
+  return url.slice(url.lastIndexOf('/') + 1);
+}
+
+export function deleteCustomCover(url: string | null | undefined) {
+  if (!isCustomCover(url)) return;
+  try {
+    const f = new File(url!);
+    if (f.exists) f.delete();
+  } catch {
+    // già sparita
+  }
+}
+
+/** Riduce l'immagine a 900 px di altezza, la salva tra le copertine e ne restituisce l'URI. */
+async function store(sourceUri: string, key: string): Promise<string> {
+  const ref = await ImageManipulator.manipulate(sourceUri).resize({ height: 900 }).renderAsync();
+  const out = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
+  const dest = new File(coversDir(), `${key}-${Date.now()}.jpg`);
+  new File(out.uri).moveSync(dest);
+  return dest.uri;
+}
+
+const PICK: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [2, 3], quality: 1 };
+
+/** Foto o galleria → URI della copertina salvata, oppure null se l'utente annulla. */
+export async function pickCustomCover(source: 'camera' | 'library', key: string): Promise<string | null> {
+  if (source === 'camera') {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) throw new Error('camera-denied');
+  }
+  const r = source === 'camera' ? await ImagePicker.launchCameraAsync(PICK) : await ImagePicker.launchImageLibraryAsync(PICK);
+  if (r.canceled || !r.assets[0]) return null;
+  return store(r.assets[0].uri, key);
+}
+
+/** Copertine personalizzate da mettere nel backup: nome file → base64. */
+export async function collectCustomCovers(urls: (string | null)[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const u of urls) {
+    if (!isCustomCover(u)) continue;
+    const f = new File(u!);
+    if (f.exists) out[customCoverName(u!)] = await f.base64();
+  }
+  return out;
+}
+
+/** Riscrive i file dal backup e restituisce l'URI locale per ciascun nome. */
+export async function restoreCustomCovers(covers: Record<string, string>): Promise<Record<string, string>> {
+  const dir = coversDir();
+  const uris: Record<string, string> = {};
+  for (const [name, b64] of Object.entries(covers)) {
+    if (!/^[\w.-]+\.jpg$/.test(name)) continue; // niente percorsi strani da un file esterno
+    const f = new File(dir, name);
+    if (f.exists) f.delete();
+    f.create();
+    await f.write(b64, { encoding: 'base64' });
+    uris[name] = f.uri;
+  }
+  return uris;
+}

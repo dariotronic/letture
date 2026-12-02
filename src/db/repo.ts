@@ -464,7 +464,14 @@ export async function importManga(db: SQLiteDatabase, list: ImportedManga[]): Pr
 
 /* ---------------------------------- backup --------------------------------- */
 
-export type Backup = { app: 'letture'; version: 1; exported_at: string; tables: Record<string, Row[]> };
+export type Backup = {
+  app: 'letture';
+  version: 1;
+  exported_at: string;
+  tables: Record<string, Row[]>;
+  /** Copertine scelte a mano: nome file → JPEG in base64. */
+  covers?: Record<string, string>;
+};
 
 export async function exportBackup(db: SQLiteDatabase): Promise<Backup> {
   const tables: Record<string, Row[]> = {};

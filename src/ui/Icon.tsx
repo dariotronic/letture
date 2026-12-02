@@ -2,7 +2,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 export type IconName =
   | 'home' | 'book' | 'manga' | 'user' | 'search' | 'scan' | 'plus' | 'back' | 'check' | 'more' | 'chevron'
-  | 'download' | 'shuffle' | 'trash' | 'list' | 'close' | 'quote' | 'archive' | 'minus';
+  | 'download' | 'shuffle' | 'trash' | 'list' | 'close' | 'quote' | 'archive' | 'minus' | 'camera' | 'image' | 'edit';
 
 type Props = { name: IconName; size?: number; color: string; strokeWidth?: number };
 
@@ -34,6 +34,20 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.8 }: Props) {
       )}
       {name === 'scan' && <Path {...p} d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 8v8M11 8v8M14 8v8M17 8v8" />}
       {name === 'plus' && <Path {...p} d="M12 5v14M5 12h14" />}
+      {name === 'camera' && (
+        <>
+          <Path {...p} d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.8l1.6-2.5h6.2L16.7 7h2.8A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+          <Circle {...p} cx={12} cy={13} r={3.6} />
+        </>
+      )}
+      {name === 'image' && (
+        <>
+          <Rect {...p} x={3} y={4} width={18} height={16} rx={2} />
+          <Circle {...p} cx={9} cy={9.5} r={1.8} />
+          <Path {...p} d="m21 16-5-5-9 9" />
+        </>
+      )}
+      {name === 'edit' && <Path {...p} d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z M13.5 6.5l4 4" />}
       {name === 'minus' && <Path {...p} d="M5 12h14" />}
       {name === 'back' && <Path {...p} d="M15 5l-7 7 7 7" />}
       {name === 'check' && <Path {...p} d="m5 12.5 4.5 4.5L19 7.5" />}
