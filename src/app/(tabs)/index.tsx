@@ -97,7 +97,7 @@ export default function Home() {
           })}
           {data?.mangaReading.map((m) => {
             const next = m.last_read + 1;
-            const total = Math.max(m.total_volumes, m.it_volumes ?? 0);
+            const total = m.total_volumes;
             return (
               <Card key={`m${m.id}`} onPress={() => router.push(`/manga/${m.id}`)} accessibilityLabel={m.title} style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
                 <Cover uri={m.cover_url} title={m.title} width={46} />

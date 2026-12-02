@@ -28,7 +28,7 @@ export default function MangaShelf() {
       {data && data.list.length === 0 ? <Empty body={t('manga.empty')} /> : null}
       <CoverGrid
         items={(data?.list ?? []).map((m) => {
-          const total = Math.max(m.total_volumes, m.it_volumes ?? 0);
+          const total = m.total_volumes;
           return {
             id: m.id,
             title: m.title,

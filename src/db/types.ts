@@ -52,8 +52,6 @@ export type Manga = {
   total_chapters: number;
   status: MangaStatus;
   rating: number | null;
-  it_publisher: string | null;
-  it_volumes: number | null;
   added_at: string;
   enriched: number;
 };
