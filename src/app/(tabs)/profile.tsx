@@ -5,6 +5,7 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { getSetting } from '@/db/repo';
 import { importBooks, importManga, pickBackup, pickGoodreads, pickMal, restoreBackup, saveBackup } from '@/features/dataTransfer';
 import { EnrichmentBar } from '@/features/EnrichmentBar';
+import { GoogleKeySection } from '@/features/GoogleKeySection';
 import { confirm } from '@/features/shelf';
 import { UpdateBanner } from '@/features/UpdateBanner';
 import { useApp, type ThemeMode } from '@/state/app';
@@ -16,7 +17,7 @@ import { Button, Field, H1, Label, Row, Screen, Segmented, Small } from '@/ui/ki
 
 export default function Profile() {
   const app = useApp();
-  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, runEnrichment, checkForUpdate, updateChecks } = app;
+  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, runEnrichment, runCoverSearch, checkForUpdate, updateChecks } = app;
   const { colors } = theme;
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(name);
@@ -73,6 +74,16 @@ export default function Profile() {
         }),
     },
     {
+      key: 'covers',
+      label: t('profile.covers'),
+      onPress: () =>
+        run('covers', async () => {
+          const r = await runCoverSearch();
+          if (!r) Alert.alert('', t('profile.busy'));
+          else Alert.alert('', r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r));
+        }),
+    },
+    {
       key: 'export',
       label: t('profile.exportBackup'),
       onPress: () =>
@@ -91,7 +102,7 @@ export default function Profile() {
           await restoreBackup(db, b);
           // Ricarica le impostazioni salvate nel backup (nome, colori, lingua…).
           const patch: Record<string, unknown> = {};
-          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite'] as const) patch[k] = await getSetting(db, k, app[k]);
+          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite', 'googleBooksKey'] as const) patch[k] = await getSetting(db, k, app[k]);
           await update({ ...patch, onboarded: true });
           bump();
           Alert.alert('', t('backup.restored'));
@@ -188,6 +199,9 @@ export default function Profile() {
           </Pressable>
         ))}
       </View>
+      <Small style={{ marginTop: -8 }}>{t('profile.importHint')}</Small>
+
+      <GoogleKeySection />
 
       <Row style={{ justifyContent: 'space-between' }}>
         <View style={{ gap: 2, flex: 1 }}>
