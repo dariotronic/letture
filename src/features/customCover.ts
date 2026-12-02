@@ -30,26 +30,36 @@ export function deleteCustomCover(url: string | null | undefined) {
   }
 }
 
-/** Riduce l'immagine a 900 px di altezza, la salva tra le copertine e ne restituisce l'URI. */
-async function store(sourceUri: string, key: string): Promise<string> {
-  const ref = await ImageManipulator.manipulate(sourceUri).resize({ height: 900 }).renderAsync();
+/** Riduce l'immagine (900 px di altezza le copertine, 400 px la foto profilo), la salva e ne restituisce l'URI. */
+async function store(sourceUri: string, key: string, size: { height: number } | { width: number } = { height: 900 }): Promise<string> {
+  const ref = await ImageManipulator.manipulate(sourceUri).resize(size).renderAsync();
   const out = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
   const dest = new File(coversDir(), `${key}-${Date.now()}.jpg`);
   new File(out.uri).moveSync(dest);
   return dest.uri;
 }
 
-const PICK: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [2, 3], quality: 1 };
-
-/** Foto o galleria → URI della copertina salvata, oppure null se l'utente annulla. */
-export async function pickCustomCover(source: 'camera' | 'library', key: string): Promise<string | null> {
+async function pickImage(source: 'camera' | 'library', aspect: [number, number]): Promise<string | null> {
+  const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect, quality: 1 };
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) throw new Error('camera-denied');
   }
-  const r = source === 'camera' ? await ImagePicker.launchCameraAsync(PICK) : await ImagePicker.launchImageLibraryAsync(PICK);
+  const r = source === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
   if (r.canceled || !r.assets[0]) return null;
-  return store(r.assets[0].uri, key);
+  return r.assets[0].uri;
+}
+
+/** Foto o galleria → URI della copertina salvata, oppure null se l'utente annulla. */
+export async function pickCustomCover(source: 'camera' | 'library', key: string): Promise<string | null> {
+  const uri = await pickImage(source, [2, 3]);
+  return uri ? store(uri, key) : null;
+}
+
+/** Foto profilo quadrata. */
+export async function pickAvatar(source: 'camera' | 'library'): Promise<string | null> {
+  const uri = await pickImage(source, [1, 1]);
+  return uri ? store(uri, 'avatar', { width: 400 }) : null;
 }
 
 /** Copertine personalizzate da mettere nel backup: nome file → base64. */

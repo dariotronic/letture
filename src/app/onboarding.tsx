@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 
+import { AvatarPicker } from '@/features/avatar';
 import { FavoritePicker, PalettePreview } from '@/features/favorite';
 import type { Palette } from '@/palette/extract';
 import { useApp, type Favorite } from '@/state/app';
@@ -11,6 +12,7 @@ export default function Onboarding() {
   const { t, update } = useApp();
   const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState('');
+  const [avatar, setAvatar] = useState<string | null>(null);
   const [favorite, setFavorite] = useState<Favorite | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const onPalette = useCallback((p: Palette) => setPalette(p), []);
@@ -18,6 +20,7 @@ export default function Onboarding() {
   const finish = async (withPalette: boolean) => {
     await update({
       name: name.trim(),
+      avatar,
       favorite: withPalette ? favorite : null,
       palette: withPalette && palette ? { primary: palette.primary, accent: palette.accent, swatches: palette.swatches } : null,
       onboarded: true,
@@ -41,7 +44,13 @@ export default function Onboarding() {
             <H1>{t('onb.welcome')}</H1>
             <Body muted>{t('onb.intro')}</Body>
           </View>
-          <Field label={t('onb.name')} value={name} onChangeText={setName} autoCapitalize="words" returnKeyType="next" />
+          <Row gap={16} style={{ alignItems: 'flex-end' }}>
+            <AvatarPicker value={avatar} name={name} onChange={setAvatar} size={64} />
+            <View style={{ flex: 1 }}>
+              <Field label={t('onb.name')} value={name} onChangeText={setName} autoCapitalize="words" returnKeyType="next" />
+            </View>
+          </Row>
+          <Small style={{ marginTop: -12 }}>{t('onb.avatarHint')}</Small>
           <FavoritePicker
             selected={favorite}
             onSelect={(f) => {
