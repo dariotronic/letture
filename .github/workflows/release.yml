@@ -89,6 +89,7 @@ jobs:
           RANGE=${LAST:+$LAST..HEAD}
           git log $RANGE --no-merges --format='%s' \
             | grep -E '^(feat|fix|perf)(\(.+\))?!?:' \
+            | grep -vE '^[a-z]+\((ci|build|deps|dev|test)\)' \
             | sed -E 's/^feat(\(.+\))?!?: */- Novità: /; s/^(fix|perf)(\(.+\))?!?: */- Correzione: /' \
             > "$RUNNER_TEMP/notes.md" || true
           [ -s "$RUNNER_TEMP/notes.md" ] || echo "- Prima versione" > "$RUNNER_TEMP/notes.md"

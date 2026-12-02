@@ -2,9 +2,11 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { exportBackup, importBooks, importManga, isBackup, restoreBackup } from '@/db/repo';
+import { exportBackup, importBooks, importManga, isBackup, restoreBackup as restoreTables, type Backup } from '@/db/repo';
 import { parseGoodreadsCsv, type ImportedBook } from '@/import/goodreads';
 import { malBytesToXml, parseMalXml, type ImportedManga } from '@/import/mal';
+
+import { collectCustomCovers, customCoverName, isCustomCover, restoreCustomCovers } from './customCover';
 
 // Nessun filtro sul tipo: su Android i MIME di .gz/.csv cambiano da un file manager all'altro
 // e alcuni nascondono il file giusto. Il contenuto viene controllato dopo la scelta.
@@ -37,6 +39,7 @@ export async function saveBackup(db: SQLiteDatabase): Promise<boolean> {
   const dir = await Directory.pickDirectoryAsync().catch(() => null);
   if (!dir) return false;
   const data = await exportBackup(db);
+  data.covers = await collectCustomCovers((data.tables.books ?? []).map((b) => (b.cover_url as string) ?? null));
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const file = dir.createFile(`letture-backup-${stamp}.json`, 'application/json');
   await file.write(JSON.stringify(data));
@@ -56,4 +59,14 @@ export async function pickBackup(): Promise<Awaited<ReturnType<typeof exportBack
   return parsed;
 }
 
-export { restoreBackup };
+/** Ripristina dati e copertine personalizzate, rimettendo i percorsi giusti per questo telefono. */
+export async function restoreBackup(db: SQLiteDatabase, backup: Backup): Promise<void> {
+  const uris = backup.covers ? await restoreCustomCovers(backup.covers) : {};
+  const books = backup.tables.books ?? [];
+  for (const b of books) {
+    const url = b.cover_url as string | null;
+    if (!isCustomCover(url)) continue;
+    b.cover_url = uris[customCoverName(url!)] ?? null;
+  }
+  await restoreTables(db, backup);
+}

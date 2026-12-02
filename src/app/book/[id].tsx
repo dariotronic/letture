@@ -5,6 +5,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { deleteItem, getBook, setBookStatus, updateBook } from '@/db/repo';
 import type { BookStatus } from '@/db/types';
+import { CoverSheet } from '@/features/CoverSheet';
+import { deleteCustomCover } from '@/features/customCover';
 import { NotesSection } from '@/features/notes';
 import { AddToListSheet, confirm } from '@/features/shelf';
 import { formatDate } from '@/i18n/strings';
@@ -25,6 +27,7 @@ export default function BookDetail() {
   const [tab, setTab] = useState<'notes' | 'plot'>('notes');
   const [lists, setLists] = useState(false);
   const [page, setPage] = useState<string | null>(null);
+  const [coverSheet, setCoverSheet] = useState(false);
   if (!book) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
   const save = async (patch: Parameters<typeof updateBook>[2]) => {
@@ -51,13 +54,32 @@ export default function BookDetail() {
               onPress={async () => {
                 if (await confirm(t('book.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
                   await deleteItem(db, 'book', book.id);
+                  deleteCustomCover(book.cover_url);
                   bump();
                   router.back();
                 }
               }}
             />
           </Row>
-          <Cover uri={book.cover_url} title={book.title} width={130} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t('cover.change')} accessibilityHint={t('cover.tapHint')} onPress={() => setCoverSheet(true)}>
+            <Cover uri={book.cover_url} title={book.title} width={130} />
+            <View
+              style={{
+                position: 'absolute',
+                right: -8,
+                bottom: -8,
+                width: 34,
+                height: 34,
+                borderRadius: 17,
+                backgroundColor: colors.primary,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 2,
+                borderColor: colors.tint,
+              }}>
+              <Icon name="edit" size={16} color={colors.onPrimary} />
+            </View>
+          </Pressable>
           <View style={{ alignItems: 'center', gap: 4 }}>
             <Text accessibilityRole="header" style={{ fontFamily: F.title, fontSize: 28, lineHeight: 32, color: colors.text, textAlign: 'center' }}>
               {book.title}
@@ -167,6 +189,7 @@ export default function BookDetail() {
         </View>
       </ScrollView>
       <AddToListSheet visible={lists} onClose={() => setLists(false)} type="book" id={book.id} />
+      <CoverSheet visible={coverSheet} onClose={() => setCoverSheet(false)} book={book} onSet={(url) => save({ cover_url: url })} />
     </SafeAreaView>
   );
 }

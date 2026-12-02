@@ -3,7 +3,7 @@ import { useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, useColorScheme } from 'react-native';
 
-import { enrichBook } from '@/api/books';
+import { enrichBook, findCover, setGoogleBooksKey } from '@/api/books';
 import { fetchMangaByMalId } from '@/api/manga';
 import { getSetting, setSetting, updateBook, updateManga, getManga } from '@/db/repo';
 import { STRINGS, format, type Lang, type StringKey } from '@/i18n/strings';
@@ -25,6 +25,8 @@ type Settings = {
   palette: StoredPalette | null;
   favorite: Favorite | null;
   updateChecks: number[];
+  /** Chiave Google Books inserita dall'utente (facoltativa). */
+  googleBooksKey: string | null;
 };
 
 type Ctx = Settings & {
@@ -39,11 +41,13 @@ type Ctx = Settings & {
   checkForUpdate: (manual?: boolean) => Promise<'newer' | 'none' | 'throttled' | 'error'>;
   enrichment: { done: number; total: number } | null;
   runEnrichment: () => void;
+  /** Cerca la copertina solo per i libri che non ce l'hanno; restituisce quante ne ha trovate. */
+  runCoverSearch: () => Promise<{ found: number; total: number } | null>;
 };
 
 const AppCtx = createContext<Ctx | null>(null);
 
-const KEYS: (keyof Omit<Settings, 'ready'>)[] = ['onboarded', 'name', 'lang', 'themeMode', 'palette', 'favorite', 'updateChecks'];
+const KEYS: (keyof Omit<Settings, 'ready'>)[] = ['onboarded', 'name', 'lang', 'themeMode', 'palette', 'favorite', 'updateChecks', 'googleBooksKey'];
 
 function deviceLang(): Lang {
   return getLocales()[0]?.languageCode === 'it' ? 'it' : 'en';
@@ -61,6 +65,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     palette: null,
     favorite: null,
     updateChecks: [],
+    googleBooksKey: null,
   });
   const [dataVersion, setDataVersion] = useState(0);
   const [release, setRelease] = useState<Release | null>(null);
@@ -76,12 +81,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (v !== undefined) (loaded as Record<string, unknown>)[k] = v;
       }
       checksRef.current = (loaded.updateChecks as number[]) ?? [];
+      setGoogleBooksKey((loaded.googleBooksKey as string | null) ?? null);
       setS((prev) => ({ ...prev, ...loaded, ready: true }));
     })();
   }, [db]);
 
   const update = useCallback(
     async (patch: Partial<Omit<Settings, 'ready'>>) => {
+      if ('googleBooksKey' in patch) setGoogleBooksKey(patch.googleBooksKey ?? null);
       setS((prev) => ({ ...prev, ...patch }));
       for (const [k, v] of Object.entries(patch)) await setSetting(db, k, v);
     },
@@ -171,13 +178,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [db, bump]);
 
+  const runCoverSearch = useCallback(async () => {
+    if (enriching.current) return null;
+    enriching.current = true;
+    let found = 0;
+    try {
+      // Esclude le copertine scelte a mano (file locali) e quelle che esistono già.
+      const books = await db.getAllAsync<{ id: number; title: string; authors: string; isbn: string | null; isbn13: string | null }>(
+        `SELECT id, title, authors, isbn, isbn13 FROM books WHERE cover_url IS NULL OR cover_url = '' OR cover_url LIKE '%default=false%'`,
+      );
+      const total = books.length;
+      if (total === 0) return { found: 0, total: 0 };
+      let done = 0;
+      setEnrichment({ done, total });
+      for (const b of books) {
+        const authors = JSON.parse(b.authors || '[]') as string[];
+        const url = await findCover({ title: b.title, authors, isbn: b.isbn, isbn13: b.isbn13 }).catch(() => null);
+        if (url) {
+          found++;
+          await updateBook(db, b.id, { cover_url: url });
+        }
+        setEnrichment({ done: ++done, total });
+        if (done % 3 === 0) bump();
+      }
+      return { found, total };
+    } finally {
+      enriching.current = false;
+      setEnrichment(null);
+      bump();
+    }
+  }, [db, bump]);
+
   useEffect(() => {
     if (s.ready && s.onboarded) runEnrichment();
   }, [s.ready, s.onboarded, runEnrichment]);
 
   const value = useMemo<Ctx>(
-    () => ({ ...s, db, theme, t, update, dataVersion, bump, release, checkForUpdate, enrichment, runEnrichment }),
-    [s, db, theme, t, update, dataVersion, bump, release, checkForUpdate, enrichment, runEnrichment],
+    () => ({ ...s, db, theme, t, update, dataVersion, bump, release, checkForUpdate, enrichment, runEnrichment, runCoverSearch }),
+    [s, db, theme, t, update, dataVersion, bump, release, checkForUpdate, enrichment, runEnrichment, runCoverSearch],
   );
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }
