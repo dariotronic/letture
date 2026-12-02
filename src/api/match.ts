@@ -45,6 +45,9 @@ export function authorMatches(wanted: string[], found: string): boolean {
 export function splitVolume(title: string): { series: string; volume: number | null } {
   const t = title.replace(/\s*\((Italian|English) Edition\)\s*$/i, '').trim();
   const patterns = [
+    // "The Boys Deluxe 1 (di 6)", "Corto Maltese - 4. Tango"
+    /^(.*?\S)\s+(\d{1,3})\s*\((?:di|of)\s*\d+\)\s*$/i,
+    /^(.*?\S)\s+[–-]\s+(\d{1,3})[.:]\s+\S.*$/,
     /^(.*?)[\s,.:–-]*\(?\b(?:vol(?:ume)?|tome|band|n|nr|no)\.?\s*(\d{1,3})\)?\s*(?:[:–-].*)?$/i,
     /^(.*?)[\s,]*#\s*(\d{1,3})\)?\s*$/,
     /^(.*?\S)\s+(\d{1,3})$/,
@@ -53,9 +56,20 @@ export function splitVolume(title: string): { series: string; volume: number | n
     const m = t.match(re);
     if (m && m[1].trim()) {
       const n = parseInt(m[2], 10);
+      // Un anno tra parentesi in fondo ("Watchmen (1986-) #1") indica l'edizione, non il titolo.
+      const series = m[1]
+        .replace(/[\s,.:(–-]+$/, '')
+        .replace(/\s*\(\d{4}-?(\d{4})?\)?$/, '')
+        .trim();
       // Un numero nudo in fondo ("Fahrenheit 451") vale come volume solo se piccolo.
-      if (n > 0 && n < (i === 2 ? 200 : 500)) return { series: m[1].replace(/[\s,.:(–-]+$/, '').trim(), volume: n };
+      if (series && n > 0 && n < (i === patterns.length - 1 ? 200 : 500)) return { series, volume: n };
     }
   }
   return { series: t, volume: null };
+}
+
+/** Il totale dei volumi quando il titolo lo dice: "The Boys Deluxe 1 (di 6)" → 6. */
+export function volumeTotal(title: string): number | null {
+  const m = title.match(/\((?:di|of)\s*(\d{1,3})\)\s*$/i);
+  return m ? parseInt(m[1], 10) : null;
 }
