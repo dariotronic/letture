@@ -76,10 +76,27 @@ function fromOpenLibrary(d: OLDoc): BookResult {
   };
 }
 
+// Chiave Google Books: quella inserita nelle impostazioni vale più di quella del build.
+let userGoogleKey: string | null = null;
+export function setGoogleBooksKey(key: string | null) {
+  userGoogleKey = key?.trim() || null;
+}
+export const googleBooksKey = () => userGoogleKey ?? process.env.EXPO_PUBLIC_GOOGLE_BOOKS_KEY ?? null;
+
+/** Prova una chiave: true se Google la accetta. */
+export async function testGoogleBooksKey(key: string): Promise<boolean> {
+  try {
+    const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:9788804668237&maxResults=1&key=${encodeURIComponent(key.trim())}`);
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function searchGoogleBooks(q: string, lang?: string): Promise<BookResult[]> {
   const isbn = q.replace(/[-\s]/g, '');
   const query = /^\d{9}[\dXx]$|^\d{13}$/.test(isbn) ? `isbn:${isbn}` : q;
-  const key = process.env.EXPO_PUBLIC_GOOGLE_BOOKS_KEY;
+  const key = googleBooksKey();
   const url =
     `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=20&printType=books` +
     (lang ? `&langRestrict=${lang}` : '') +
@@ -144,32 +161,65 @@ export async function appleCover(b: { title: string; authors: string[]; isbn: st
 
 const mainTitleForQuery = (t: string) => (t.split(/[:(\[]/)[0] ?? t).trim();
 
-/** Dati mancanti (copertina, trama, lingua) per un libro importato. */
-export async function enrichBook(b: { title: string; authors: string[]; isbn: string | null; isbn13: string | null }): Promise<Partial<NewBook>> {
-  const isbn = b.isbn13 ?? b.isbn;
-  const out: Partial<NewBook> = {};
+type BookRef = { title: string; authors: string[]; isbn: string | null; isbn13: string | null };
 
-  // Google solo per trama, lingua e pagine (e copertina se non c'è altro): senza chiave spesso risponde 429.
+async function googleMatch(b: BookRef): Promise<BookResult | undefined> {
+  const isbn = b.isbn13 ?? b.isbn;
   let match: BookResult | undefined;
   if (isbn) match = (await searchGoogleBooks(isbn).catch(() => []))[0];
   if (!match) {
     const rs = await searchGoogleBooks(`intitle:${mainTitleForQuery(b.title)}${b.authors[0] ? ` inauthor:${b.authors[0]}` : ''}`).catch(() => []);
     match = rs.find((r) => titleMatches(b.title, r.title));
   }
+  return match;
+}
+
+async function coverChain(b: BookRef, match: BookResult | undefined): Promise<string | null> {
+  const isbn = b.isbn13 ?? b.isbn;
+  const olIsbn = isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null;
+  if (olIsbn && (await exists(olIsbn))) return olIsbn.replace('?default=false', '');
+  if (match?.cover_url) return match.cover_url;
+  const fromApple = await appleCover({ title: b.title, authors: b.authors, isbn });
+  if (fromApple) return fromApple;
+  const ol = await searchOpenLibrary(`${mainTitleForQuery(b.title)} ${b.authors[0] ?? ''}`).catch(() => []);
+  return ol.find((r) => r.cover_url && titleMatches(b.title, r.title))?.cover_url ?? null;
+}
+
+/** Solo la copertina, dalla prima fonte che ce l'ha. */
+export async function findCover(b: BookRef): Promise<string | null> {
+  return coverChain(b, await googleMatch(b));
+}
+
+/** Dati mancanti (copertina, trama, lingua) per un libro importato. */
+export async function enrichBook(b: BookRef): Promise<Partial<NewBook>> {
+  const match = await googleMatch(b);
+  const out: Partial<NewBook> = {};
   if (match?.description) out.description = match.description;
   if (match?.language) out.language = match.language;
   if (match?.pages) out.pages = match.pages;
-
-  // Copertina: la prima fonte che ce l'ha.
-  const olIsbn = isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null;
-  if (olIsbn && (await exists(olIsbn))) out.cover_url = olIsbn.replace('?default=false', '');
-  else if (match?.cover_url) out.cover_url = match.cover_url;
-  else {
-    out.cover_url = await appleCover({ title: b.title, authors: b.authors, isbn });
-    if (!out.cover_url) {
-      const ol = await searchOpenLibrary(`${mainTitleForQuery(b.title)} ${b.authors[0] ?? ''}`).catch(() => []);
-      out.cover_url = ol.find((r) => r.cover_url && titleMatches(b.title, r.title))?.cover_url ?? null;
-    }
-  }
+  out.cover_url = await coverChain(b, match);
   return out;
+}
+
+export type CoverOption = { url: string; label: string };
+
+/** Copertine alternative da tutte le fonti, per farne scegliere una a mano (edizioni diverse incluse). */
+export async function coverOptions(b: BookRef): Promise<CoverOption[]> {
+  const isbn = b.isbn13 ?? b.isbn;
+  const q = `${mainTitleForQuery(b.title)} ${b.authors[0] ?? ''}`.trim();
+  const out: CoverOption[] = [];
+  const add = (url: string | null | undefined, label: string) => {
+    if (url && !out.some((o) => o.url === url)) out.push({ url, label });
+  };
+  const [olIsbnOk, google, appleRs, ol] = await Promise.all([
+    isbn ? exists(`https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`) : Promise.resolve(false),
+    searchGoogleBooks(q).catch(() => [] as BookResult[]),
+    appleSearch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=ebook&country=it&limit=12`).catch(() => [] as AppleBook[]),
+    searchOpenLibrary(q).catch(() => [] as BookResult[]),
+  ]);
+  if (olIsbnOk) add(`https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`, 'Open Library · ISBN');
+  for (const r of appleRs) if (r.artworkUrl100 && authorMatches(b.authors, r.artistName ?? '')) add(bigArtwork(r.artworkUrl100), `Apple Books · ${r.trackName ?? ''}`);
+  for (const r of google) if (authorMatches(b.authors, (r.authors ?? []).join(' '))) add(r.cover_url, `Google · ${[r.publisher, r.year].filter(Boolean).join(' ')}`);
+  for (const r of ol) if (authorMatches(b.authors, (r.authors ?? []).join(' '))) add(r.cover_url, `Open Library · ${[r.publisher, r.year].filter(Boolean).join(' ')}`);
+  return out.slice(0, 24);
 }
