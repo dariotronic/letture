@@ -20,7 +20,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: 'io.github.dariotronic.letture',
     versionCode,
     adaptiveIcon: {
-      backgroundColor: '#F7F5F0',
+      backgroundColor: '#B4573A',
       foregroundImage: './assets/images/android-icon-foreground.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
     },
