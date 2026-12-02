@@ -1,6 +1,7 @@
 import type { NewBook } from '@/db/repo';
 
-import { getJson } from './http';
+import { getJson, rateLimited } from './http';
+import { authorMatches, titleMatches } from './match';
 
 export type BookResult = NewBook & { key: string };
 
@@ -113,27 +114,62 @@ async function exists(url: string): Promise<boolean> {
   }
 }
 
+type AppleBook = { trackName?: string; artistName?: string; artworkUrl100?: string; trackId?: number };
+
+const apple = rateLimited(3100); // Apple tollera circa 20 richieste al minuto
+
+/** Copertina in alta risoluzione: l'URL di Apple accetta qualsiasi dimensione. */
+const bigArtwork = (u: string) => u.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+
+async function appleSearch(url: string): Promise<AppleBook[]> {
+  const r = await apple(() => getJson<{ results?: AppleBook[] }>(url));
+  return r.results ?? [];
+}
+
+/** Copertina da Apple Books: prima per ISBN, poi per titolo e autore. Nessuna chiave richiesta. */
+export async function appleCover(b: { title: string; authors: string[]; isbn: string | null }): Promise<string | null> {
+  if (b.isbn) {
+    const byIsbn = await appleSearch(`https://itunes.apple.com/lookup?isbn=${b.isbn}&country=it`).catch(() => []);
+    const hit = byIsbn.find((r) => r.artworkUrl100);
+    if (hit?.artworkUrl100) return bigArtwork(hit.artworkUrl100);
+  }
+  const term = encodeURIComponent(`${mainTitleForQuery(b.title)} ${b.authors[0] ?? ''}`.trim());
+  for (const country of ['it', 'us']) {
+    const rs = await appleSearch(`https://itunes.apple.com/search?term=${term}&entity=ebook&country=${country}&limit=10`).catch(() => []);
+    const hit = rs.find((r) => r.artworkUrl100 && r.trackName && titleMatches(b.title, r.trackName) && authorMatches(b.authors, r.artistName ?? ''));
+    if (hit?.artworkUrl100) return bigArtwork(hit.artworkUrl100);
+  }
+  return null;
+}
+
+const mainTitleForQuery = (t: string) => (t.split(/[:(\[]/)[0] ?? t).trim();
+
 /** Dati mancanti (copertina, trama, lingua) per un libro importato. */
-export async function enrichBook(b: {
-  title: string;
-  authors: string[];
-  isbn: string | null;
-  isbn13: string | null;
-}): Promise<Partial<NewBook>> {
+export async function enrichBook(b: { title: string; authors: string[]; isbn: string | null; isbn13: string | null }): Promise<Partial<NewBook>> {
   const isbn = b.isbn13 ?? b.isbn;
+  const out: Partial<NewBook> = {};
+
+  // Google solo per trama, lingua e pagine (e copertina se non c'è altro): senza chiave spesso risponde 429.
   let match: BookResult | undefined;
   if (isbn) match = (await searchGoogleBooks(isbn).catch(() => []))[0];
-  if (!match) match = (await searchGoogleBooks(`intitle:${b.title} ${b.authors[0] ? `inauthor:${b.authors[0]}` : ''}`).catch(() => []))[0];
-  const out: Partial<NewBook> = {};
-  const olCover = isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null;
-  if (olCover && (await exists(olCover))) out.cover_url = olCover.replace('?default=false', '');
-  else if (match?.cover_url) out.cover_url = match.cover_url;
-  else if (!isbn) {
-    const ol = (await searchOpenLibrary(`${b.title} ${b.authors[0] ?? ''}`).catch(() => []))[0];
-    if (ol?.cover_url) out.cover_url = ol.cover_url;
-  } else out.cover_url = null;
+  if (!match) {
+    const rs = await searchGoogleBooks(`intitle:${mainTitleForQuery(b.title)}${b.authors[0] ? ` inauthor:${b.authors[0]}` : ''}`).catch(() => []);
+    match = rs.find((r) => titleMatches(b.title, r.title));
+  }
   if (match?.description) out.description = match.description;
   if (match?.language) out.language = match.language;
   if (match?.pages) out.pages = match.pages;
+
+  // Copertina: la prima fonte che ce l'ha.
+  const olIsbn = isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null;
+  if (olIsbn && (await exists(olIsbn))) out.cover_url = olIsbn.replace('?default=false', '');
+  else if (match?.cover_url) out.cover_url = match.cover_url;
+  else {
+    out.cover_url = await appleCover({ title: b.title, authors: b.authors, isbn });
+    if (!out.cover_url) {
+      const ol = await searchOpenLibrary(`${mainTitleForQuery(b.title)} ${b.authors[0] ?? ''}`).catch(() => []);
+      out.cover_url = ol.find((r) => r.cover_url && titleMatches(b.title, r.title))?.cover_url ?? null;
+    }
+  }
   return out;
 }

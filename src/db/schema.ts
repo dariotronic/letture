@@ -100,6 +100,8 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (list_id, item_type, item_id)
   );
   `,
+  // 2: nuove fonti di copertine (Apple Books, ricerca per titolo): riprova i libri rimasti senza.
+  `UPDATE books SET enriched = 0 WHERE cover_url IS NULL OR cover_url LIKE '%default=false%';`,
 ];
 
 export const TABLES = ['settings', 'books', 'manga', 'manga_volumes', 'notes', 'lists', 'list_items'] as const;

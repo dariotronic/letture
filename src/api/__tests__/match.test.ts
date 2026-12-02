@@ -1,0 +1,24 @@
+import { authorMatches, mainTitle, titleMatches } from '../match';
+
+describe('titleMatches', () => {
+  it('ignora sottotitoli, serie, accenti e articoli', () => {
+    expect(mainTitle('Il nome della rosa: edizione speciale')).toBe('nome della rosa');
+    expect(titleMatches('La città e le sue mura incerte', 'Città e le sue mura incerte')).toBe(true);
+    expect(titleMatches('Dune (Dune Chronicles, #1)', 'Dune')).toBe(true);
+    expect(titleMatches('Dune', 'Dune Messiah')).toBe(true);
+    expect(titleMatches('Ma gli androidi sognano pecore elettriche?', 'Gli androidi sognano pecore elettriche?')).toBe(true);
+  });
+  it('scarta titoli diversi', () => {
+    expect(titleMatches('Il Gattopardo', 'Il barone rampante')).toBe(false);
+    expect(titleMatches('Bay City', 'Altered Carbon')).toBe(false);
+    expect(titleMatches('Io', 'Dio')).toBe(false);
+  });
+});
+
+describe('authorMatches', () => {
+  it('confronta il cognome', () => {
+    expect(authorMatches(['Umberto Eco'], 'Eco, Umberto')).toBe(true);
+    expect(authorMatches(['Italo Calvino'], 'Elsa Morante')).toBe(false);
+    expect(authorMatches([], 'chiunque')).toBe(true);
+  });
+});
