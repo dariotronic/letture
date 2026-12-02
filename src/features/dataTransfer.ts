@@ -39,7 +39,12 @@ export async function saveBackup(db: SQLiteDatabase): Promise<boolean> {
   const dir = await Directory.pickDirectoryAsync().catch(() => null);
   if (!dir) return false;
   const data = await exportBackup(db);
-  data.covers = await collectCustomCovers((data.tables.books ?? []).map((b) => (b.cover_url as string) ?? null));
+  const avatar = (data.tables.settings ?? []).find((r) => r.key === 'avatar');
+  data.covers = await collectCustomCovers([
+    ...(data.tables.books ?? []).map((b) => (b.cover_url as string) ?? null),
+    ...(data.tables.manga ?? []).map((m) => (m.cover_url as string) ?? null),
+    avatar ? (JSON.parse(String(avatar.value)) as string | null) : null,
+  ]);
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const file = dir.createFile(`letture-backup-${stamp}.json`, 'application/json');
   await file.write(JSON.stringify(data));
@@ -62,11 +67,15 @@ export async function pickBackup(): Promise<Awaited<ReturnType<typeof exportBack
 /** Ripristina dati e copertine personalizzate, rimettendo i percorsi giusti per questo telefono. */
 export async function restoreBackup(db: SQLiteDatabase, backup: Backup): Promise<void> {
   const uris = backup.covers ? await restoreCustomCovers(backup.covers) : {};
-  const books = backup.tables.books ?? [];
-  for (const b of books) {
-    const url = b.cover_url as string | null;
-    if (!isCustomCover(url)) continue;
-    b.cover_url = uris[customCoverName(url!)] ?? null;
+  const local = (url: string | null) => (isCustomCover(url) ? (uris[customCoverName(url!)] ?? null) : url);
+  for (const r of [...(backup.tables.books ?? []), ...(backup.tables.manga ?? [])]) r.cover_url = local((r.cover_url as string | null) ?? null);
+  for (const r of backup.tables.settings ?? []) {
+    if (r.key !== 'avatar') continue;
+    try {
+      r.value = JSON.stringify(local(JSON.parse(String(r.value)) as string | null));
+    } catch {
+      r.value = 'null';
+    }
   }
   await restoreTables(db, backup);
 }

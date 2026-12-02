@@ -148,9 +148,9 @@ export type NewManga = Partial<Omit<Manga, 'id' | 'added_at'>> & { title: string
 export async function insertManga(db: SQLiteDatabase, m: NewManga): Promise<number> {
   const r = await db.runAsync(
     `INSERT INTO manga (mal_id, title, title_en, title_ja, authors, year_start, year_end, pub_status, magazine,
-      demographic, genres, synopsis, cover_url, total_volumes, total_chapters, status, rating, it_publisher, it_volumes,
+      demographic, genres, synopsis, cover_url, total_volumes, total_chapters, status, rating,
       added_at, enriched)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     m.mal_id ?? null,
     m.title,
     m.title_en ?? null,
@@ -168,8 +168,6 @@ export async function insertManga(db: SQLiteDatabase, m: NewManga): Promise<numb
     m.total_chapters ?? 0,
     m.status ?? 'planned',
     m.rating ?? null,
-    m.it_publisher ?? null,
-    m.it_volumes ?? null,
     now(),
     m.enriched ?? 0,
   );
@@ -210,7 +208,7 @@ export async function countMangaByStatus(db: SQLiteDatabase): Promise<Record<Man
 
 const MANGA_FIELDS = new Set([
   'title', 'title_en', 'title_ja', 'year_start', 'year_end', 'pub_status', 'magazine', 'demographic', 'synopsis',
-  'cover_url', 'total_volumes', 'total_chapters', 'status', 'rating', 'it_publisher', 'it_volumes', 'enriched',
+  'cover_url', 'total_volumes', 'total_chapters', 'status', 'rating', 'enriched',
   'authors', 'genres', 'mal_id',
 ]);
 

@@ -1,18 +1,21 @@
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { findItalianEditions, type ItalianEdition } from '@/api/italianEditions';
+import { mangaCoverOptions } from '@/api/manga';
 import { deleteItem, getManga, getVolumes, setReadUpTo, setVolume, updateManga } from '@/db/repo';
 import type { MangaStatus } from '@/db/types';
+import { CoverSheet } from '@/features/CoverSheet';
+import { deleteCustomCover } from '@/features/customCover';
 import { NotesSection } from '@/features/notes';
-import { AddToListSheet, confirm, Sheet } from '@/features/shelf';
+import { AddToListSheet, confirm } from '@/features/shelf';
 import { useApp, useData } from '@/state/app';
 import { BookRating } from '@/ui/BookRating';
 import { F } from '@/ui/fonts';
-import { Body, Button, Chip, Chips, Cover, Field, H2, IconButton, Label, Row, Segmented, Serif, Small } from '@/ui/kit';
+import { Icon } from '@/ui/Icon';
+import { Body, Button, Chip, Chips, Cover, H2, IconButton, Label, Row, Segmented, Serif, Small } from '@/ui/kit';
 
 const STATUSES: MangaStatus[] = ['reading', 'paused', 'completed', 'planned', 'dropped'];
 
@@ -26,14 +29,15 @@ export default function MangaDetail() {
   const [mode, setMode] = useState<'read' | 'owned'>('read');
   const [tab, setTab] = useState<'notes' | 'plot'>('notes');
   const [lists, setLists] = useState(false);
-  const [itOpen, setItOpen] = useState(false);
-  const [extra, setExtra] = useState(0);
+  const [coverSheet, setCoverSheet] = useState(false);
+  // Volumi mostrati in più con il "+": è un minimo, non si somma ai volumi già segnati.
+  const [shown, setShown] = useState(0);
   const m = data?.manga;
   if (!m || !data) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
   const vols = new Map(data.volumes.map((v) => [v.number, v]));
-  const maxKnown = Math.max(m.total_volumes, m.it_volumes ?? 0, ...data.volumes.map((v) => v.number), 0);
-  const count = maxKnown + extra;
+  const maxKnown = Math.max(m.total_volumes, ...data.volumes.map((v) => v.number), 0);
+  const count = Math.max(maxKnown, shown);
   const readCount = data.volumes.filter((v) => v.read).length;
   const ownedCount = data.volumes.filter((v) => v.owned).length;
   const cols = 8;
@@ -60,6 +64,7 @@ export default function MangaDetail() {
             onPress={async () => {
               if (await confirm(t('manga.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
                 await deleteItem(db, 'manga', m.id);
+                deleteCustomCover(m.cover_url);
                 bump();
                 router.back();
               }
@@ -68,7 +73,25 @@ export default function MangaDetail() {
         </Row>
 
         <Row gap={16} style={{ alignItems: 'flex-start' }}>
-          <Cover uri={m.cover_url} title={m.title} width={104} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t('cover.change')} accessibilityHint={t('cover.tapHint')} onPress={() => setCoverSheet(true)}>
+            <Cover uri={m.cover_url} title={m.title} width={104} />
+            <View
+              style={{
+                position: 'absolute',
+                right: -7,
+                bottom: -7,
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                backgroundColor: colors.primary,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 2,
+                borderColor: colors.bg,
+              }}>
+              <Icon name="edit" size={14} color={colors.onPrimary} />
+            </View>
+          </Pressable>
           <View style={{ flex: 1, gap: 6 }}>
             <Text accessibilityRole="header" style={{ fontFamily: F.title, fontSize: 26, lineHeight: 30, color: colors.text }}>
               {m.title}
@@ -80,7 +103,18 @@ export default function MangaDetail() {
             <Small>{[years, pub, m.magazine].filter(Boolean).join(' · ')}</Small>
             <Row gap={6} style={{ flexWrap: 'wrap' }}>
               {[m.demographic, ...m.genres.slice(0, 2)].filter(Boolean).map((g) => (
-                <Text key={g as string} style={{ fontFamily: F.semi, fontSize: 11, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 99, overflow: 'hidden', backgroundColor: colors.tint, color: colors.text }}>
+                <Text
+                  key={g as string}
+                  style={{
+                    fontFamily: F.semi,
+                    fontSize: 11,
+                    paddingHorizontal: 9,
+                    paddingVertical: 3,
+                    borderRadius: 99,
+                    overflow: 'hidden',
+                    backgroundColor: colors.tint,
+                    color: colors.text,
+                  }}>
                   {g}
                 </Text>
               ))}
@@ -179,29 +213,21 @@ export default function MangaDetail() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('manga.addVolume')}
-              onPress={() => setExtra((x) => x + 1)}
-              style={{ width: tile, height: Math.round(tile * 1.25), borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}>
+              onPress={() => setShown(count + 1)}
+              style={{
+                width: tile,
+                height: Math.round(tile * 1.25),
+                borderRadius: 6,
+                borderWidth: 1.5,
+                borderStyle: 'dashed',
+                borderColor: colors.border,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
               <Text style={{ fontFamily: F.semi, fontSize: 16, color: colors.muted }}>+</Text>
             </Pressable>
           </View>
           <Small>{t('manga.longPressHint')}</Small>
-        </View>
-
-        <View style={{ backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 16, padding: 16, gap: 8 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Label>{t('manga.itEdition')}</Label>
-            <Pressable accessibilityRole="button" onPress={() => setItOpen(true)} hitSlop={10}>
-              <Text style={{ fontFamily: F.semi, fontSize: 13, color: colors.primary }}>{t('profile.change')}</Text>
-            </Pressable>
-          </Row>
-          {m.it_publisher ? (
-            <Body>
-              <Text style={{ fontFamily: F.semi }}>{m.it_publisher}</Text>
-              {m.it_volumes ? ` · ${m.it_volumes} ${t('common.volumes').toLowerCase()}` : ''}
-            </Body>
-          ) : (
-            <Body muted>{t('manga.itNone')}</Body>
-          )}
         </View>
 
         <Row gap={22} style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -223,13 +249,14 @@ export default function MangaDetail() {
         <Button kind="secondary" title={t('lists.addTo')} onPress={() => setLists(true)} />
       </ScrollView>
       <AddToListSheet visible={lists} onClose={() => setLists(false)} type="manga" id={m.id} />
-      <ItalianEditionSheet
-        visible={itOpen}
-        onClose={() => setItOpen(false)}
-        title={m.title_en ?? m.title}
-        current={{ publisher: m.it_publisher, volumes: m.it_volumes }}
-        onSave={async (publisher, volumes) => {
-          await updateManga(db, m.id, { it_publisher: publisher, it_volumes: volumes });
+      <CoverSheet
+        visible={coverSheet}
+        onClose={() => setCoverSheet(false)}
+        current={m.cover_url}
+        fileKey={`manga-${m.id}`}
+        loadOptions={() => mangaCoverOptions(m)}
+        onSet={async (url) => {
+          await updateManga(db, m.id, { cover_url: url });
           bump();
         }}
       />
@@ -243,65 +270,5 @@ function Legend({ color, filled, label }: { color: string; filled?: boolean; lab
       <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: filled ? color : 'transparent', borderWidth: filled ? 0 : 1.5, borderColor: color }} />
       <Small style={{ fontSize: 11 }}>{label}</Small>
     </Row>
-  );
-}
-
-function ItalianEditionSheet({
-  visible,
-  onClose,
-  title,
-  current,
-  onSave,
-}: {
-  visible: boolean;
-  onClose: () => void;
-  title: string;
-  current: { publisher: string | null; volumes: number | null };
-  onSave: (publisher: string | null, volumes: number | null) => Promise<void>;
-}) {
-  const { t, theme } = useApp();
-  const [results, setResults] = useState<ItalianEdition[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [publisher, setPublisher] = useState(current.publisher ?? '');
-  const [volumes, setVolumes] = useState(current.volumes ? String(current.volumes) : '');
-
-  const search = async () => {
-    setLoading(true);
-    setResults(await findItalianEditions(title).catch(() => []));
-    setLoading(false);
-  };
-
-  return (
-    <Sheet visible={visible} onClose={onClose} title={t('manga.itEdition')}>
-      <Button kind="secondary" icon="search" title={t('manga.itSearch')} onPress={search} loading={loading} />
-      {loading ? <ActivityIndicator color={theme.colors.primary} /> : null}
-      {results && results.length === 0 ? <Small>{t('manga.itNoResults')}</Small> : null}
-      {results?.map((r) => (
-        <Pressable
-          key={r.publisher}
-          accessibilityRole="button"
-          onPress={() => {
-            setPublisher(r.publisher);
-            if (r.volumes) setVolumes(String(r.volumes));
-          }}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 12, backgroundColor: publisher === r.publisher ? theme.colors.tint : 'transparent' }}>
-          <Cover uri={r.cover} title={r.publisher} width={36} />
-          <View style={{ flex: 1 }}>
-            <Body style={{ fontFamily: F.semi }}>{r.publisher}</Body>
-            {r.volumes ? <Small>{t('manga.itFound', { n: r.volumes })}</Small> : null}
-          </View>
-        </Pressable>
-      ))}
-      <Field label={t('manga.itPublisher')} value={publisher} onChangeText={setPublisher} placeholder="Star Comics, Planet Manga, J-POP…" />
-      <Field label={t('manga.itVolumes')} value={volumes} onChangeText={setVolumes} keyboardType="number-pad" />
-      <Button
-        title={t('common.save')}
-        onPress={async () => {
-          const n = parseInt(volumes, 10);
-          await onSave(publisher.trim() || null, Number.isFinite(n) && n > 0 ? n : null);
-          onClose();
-        }}
-      />
-    </Sheet>
   );
 }

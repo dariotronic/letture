@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
-import { coverOptions, type CoverOption } from '@/api/books';
+import type { CoverOption } from '@/api/books';
 import { useApp } from '@/state/app';
+import { notify } from '@/ui/dialog';
 import { F } from '@/ui/fonts';
 import { Icon, type IconName } from '@/ui/Icon';
 import { Small } from '@/ui/kit';
@@ -11,10 +12,20 @@ import { Small } from '@/ui/kit';
 import { deleteCustomCover, pickCustomCover } from './customCover';
 import { Sheet } from './shelf';
 
-type BookLike = { id: number; title: string; authors: string[]; isbn: string | null; isbn13: string | null; cover_url: string | null };
+type Props = {
+  visible: boolean;
+  onClose: () => void;
+  /** Copertina attuale. */
+  current: string | null;
+  /** Prefisso del file salvato, es. "book-12" o "manga-3". */
+  fileKey: string;
+  /** Alternative trovate online. */
+  loadOptions: () => Promise<CoverOption[]>;
+  onSet: (url: string | null) => Promise<void>;
+};
 
-/** Cambio copertina: foto, galleria, alternative trovate online o nessuna. */
-export function CoverSheet({ visible, onClose, book, onSet }: { visible: boolean; onClose: () => void; book: BookLike; onSet: (url: string | null) => Promise<void> }) {
+/** Cambio copertina di un libro o di un manga: foto, galleria, alternative trovate online o nessuna. */
+export function CoverSheet({ visible, onClose, current, fileKey, loadOptions, onSet }: Props) {
   const { t, theme } = useApp();
   const { colors } = theme;
   const [mode, setMode] = useState<'menu' | 'online'>('menu');
@@ -27,7 +38,7 @@ export function CoverSheet({ visible, onClose, book, onSet }: { visible: boolean
   };
 
   const apply = async (url: string | null) => {
-    if (url !== book.cover_url) deleteCustomCover(book.cover_url);
+    if (url !== current) deleteCustomCover(current);
     await onSet(url);
     close();
   };
@@ -35,10 +46,10 @@ export function CoverSheet({ visible, onClose, book, onSet }: { visible: boolean
   const fromDevice = async (source: 'camera' | 'library') => {
     setBusy(true);
     try {
-      const url = await pickCustomCover(source, `book-${book.id}`);
+      const url = await pickCustomCover(source, fileKey);
       if (url) await apply(url);
     } catch (e) {
-      Alert.alert('', e instanceof Error && e.message === 'camera-denied' ? t('cover.cameraDenied') : t('common.error'));
+      notify(e instanceof Error && e.message === 'camera-denied' ? t('cover.cameraDenied') : t('common.error'));
     } finally {
       setBusy(false);
     }
@@ -47,7 +58,7 @@ export function CoverSheet({ visible, onClose, book, onSet }: { visible: boolean
   const online = async () => {
     setMode('online');
     setOptions(null);
-    const list = await coverOptions(book).catch(() => []);
+    const list = await loadOptions().catch(() => []);
     setOptions(list);
   };
 
@@ -56,7 +67,7 @@ export function CoverSheet({ visible, onClose, book, onSet }: { visible: boolean
     { key: 'library', icon: 'image', label: t('cover.library'), onPress: () => fromDevice('library') },
     { key: 'online', icon: 'search', label: t('cover.online'), onPress: online },
   ];
-  if (book.cover_url) items.push({ key: 'remove', icon: 'trash', label: t('cover.remove'), onPress: () => apply(null), danger: true });
+  if (current) items.push({ key: 'remove', icon: 'trash', label: t('cover.remove'), onPress: () => apply(null), danger: true });
 
   return (
     <Sheet visible={visible} onClose={close} title={mode === 'menu' ? t('cover.change') : t('cover.online')}>
@@ -94,7 +105,7 @@ export function CoverSheet({ visible, onClose, book, onSet }: { visible: boolean
       ) : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
           {options.map((o) => {
-            const on = o.url === book.cover_url;
+            const on = o.url === current;
             return (
               <Pressable key={o.url} accessibilityRole="button" accessibilityLabel={o.label} accessibilityState={{ selected: on }} onPress={() => apply(o.url)} style={{ width: '30%', gap: 4 }}>
                 <Image

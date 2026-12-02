@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
 import { createList, listIdsContaining, listLists, toggleListItem } from '@/db/repo';
 import type { ItemType, List } from '@/db/types';
@@ -175,11 +175,4 @@ function InlineNewList({ onCreate }: { onCreate: (name: string) => Promise<void>
   );
 }
 
-export function confirm(message: string, okLabel: string, cancelLabel: string): Promise<boolean> {
-  return new Promise((resolve) =>
-    Alert.alert('', message, [
-      { text: cancelLabel, style: 'cancel', onPress: () => resolve(false) },
-      { text: okLabel, style: 'destructive', onPress: () => resolve(true) },
-    ]),
-  );
-}
+export { confirm } from '@/ui/dialog';
