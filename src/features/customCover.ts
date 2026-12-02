@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 /** Copertine scelte dall'utente (foto o galleria): vivono nei documenti dell'app. */
 const DIR_NAME = 'covers';
@@ -86,4 +87,23 @@ export async function restoreCustomCovers(covers: Record<string, string>): Promi
     uris[name] = f.uri;
   }
   return uris;
+}
+
+/**
+ * Elimina i file non più usati da nessun libro, manga o dalla foto profilo.
+ * Le copertine non si cancellano subito, così un'eliminazione si può annullare: ci pensa questa all'avvio.
+ */
+export async function cleanupCustomCovers(db: SQLiteDatabase): Promise<void> {
+  const rows = await db.getAllAsync<{ u: string | null }>(
+    `SELECT cover_url u FROM books UNION SELECT cover_url u FROM manga UNION SELECT value u FROM settings WHERE key = 'avatar'`,
+  );
+  const used = new Set(
+    rows
+      .map((r) => (r.u ?? '').replace(/^"|"$/g, ''))
+      .filter(isCustomCover)
+      .map(customCoverName),
+  );
+  for (const item of coversDir().list()) {
+    if (item instanceof File && !used.has(item.name)) item.delete();
+  }
 }

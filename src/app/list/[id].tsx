@@ -9,11 +9,14 @@ import { Empty, H1, IconButton, Row, Screen } from '@/ui/kit';
 export default function ListScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const listId = Number(id);
-  const { t, db, bump } = useApp();
-  const { data } = useData(async (d) => {
-    const list = await getList(d, listId);
-    return list ? { list, items: await listItems(d, list) } : null;
-  }, [listId]);
+  const { t, db, act } = useApp();
+  const { data } = useData(
+    async (d) => {
+      const list = await getList(d, listId);
+      return list ? { list, items: await listItems(d, list) } : null;
+    },
+    [listId],
+  );
   if (!data) return <Screen>{null}</Screen>;
   const isBooks = data.list.kind === 'books';
   return (
@@ -25,8 +28,7 @@ export default function ListScreen() {
           label={t('common.delete')}
           onPress={async () => {
             if (await confirm(t('lists.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
-              await deleteList(db, listId);
-              bump();
+              await act(t('toast.listDeleted', { name: data.list.name }), () => deleteList(db, listId));
               router.back();
             }
           }}

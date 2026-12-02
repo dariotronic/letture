@@ -7,6 +7,7 @@ import type { ItemType, List } from '@/db/types';
 import { useApp, useData } from '@/state/app';
 import { RatingBadge } from '@/ui/BookRating';
 import { Icon } from '@/ui/Icon';
+import { ToastHost } from '@/ui/toast';
 import { Body, Button, Cover, Field, H2, Label, Row, Serif, Small } from '@/ui/kit';
 
 export type GridItem = { id: number; title: string; subtitle: string; cover: string | null; rating: number | null; href: `/book/${number}` | `/manga/${number}` };
@@ -35,7 +36,7 @@ export function CoverGrid({ items }: { items: GridItem[] }) {
 
 /** Striscia delle readlist della sezione, con il pulsante per crearne una. */
 export function ListsStrip({ kind }: { kind: List['kind'] }) {
-  const { t, theme, db, bump } = useApp();
+  const { t, theme, db, act } = useApp();
   const { colors } = theme;
   const { data: lists } = useData((d) => listLists(d, kind), [kind]);
   const [creating, setCreating] = useState(false);
@@ -59,23 +60,25 @@ export function ListsStrip({ kind }: { kind: List['kind'] }) {
           accessibilityRole="button"
           accessibilityLabel={t('lists.new')}
           onPress={() => setCreating(true)}
-          style={{ width: 56, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center', minHeight: 64 }}>
+          style={{
+            width: 56,
+            borderRadius: 14,
+            borderWidth: 1.5,
+            borderStyle: 'dashed',
+            borderColor: colors.border,
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: 64,
+          }}>
           <Icon name="plus" color={colors.muted} />
         </Pressable>
       </ScrollView>
-      <NewListModal
-        visible={creating}
-        onClose={() => setCreating(false)}
-        onCreate={async (name) => {
-          await createList(db, name, kind);
-          bump();
-        }}
-      />
+      <NewListModal visible={creating} onClose={() => setCreating(false)} onCreate={(name) => act(t('toast.listCreated', { name }), () => createList(db, name, kind))} />
     </View>
   );
 }
 
-export function NewListModal({ visible, onClose, onCreate }: { visible: boolean; onClose: () => void; onCreate: (name: string) => Promise<void> }) {
+export function NewListModal({ visible, onClose, onCreate }: { visible: boolean; onClose: () => void; onCreate: (name: string) => Promise<unknown> }) {
   const { t } = useApp();
   const [name, setName] = useState('');
   return (
@@ -112,13 +115,14 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
           {children}
         </ScrollView>
       </View>
+      <ToastHost bottom={24} />
     </Modal>
   );
 }
 
 /** Scelta delle liste in cui mettere un titolo. */
 export function AddToListSheet({ visible, onClose, type, id }: { visible: boolean; onClose: () => void; type: ItemType; id: number }) {
-  const { t, theme, db, bump } = useApp();
+  const { t, theme, db, act } = useApp();
   const kind = type === 'book' ? 'books' : 'manga';
   const { data, reload } = useData(async (d) => ({ lists: await listLists(d, kind), inside: await listIdsContaining(d, type, id) }), [kind, type, id, visible]);
   const [creating, setCreating] = useState(false);
@@ -132,12 +136,21 @@ export function AddToListSheet({ visible, onClose, type, id }: { visible: boolea
             accessibilityRole="checkbox"
             accessibilityState={{ checked: on }}
             onPress={async () => {
-              await toggleListItem(db, l.id, type, id);
+              await act(t(on ? 'toast.listRemoved' : 'toast.listAdded', { name: l.name }), () => toggleListItem(db, l.id, type, id));
               reload();
-              bump();
             }}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 }}>
-            <View style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: on ? theme.colors.primary : theme.colors.border, backgroundColor: on ? theme.colors.primary : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+            <View
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                borderWidth: 1.5,
+                borderColor: on ? theme.colors.primary : theme.colors.border,
+                backgroundColor: on ? theme.colors.primary : 'transparent',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
               {on ? <Icon name="check" color={theme.colors.onPrimary} size={16} strokeWidth={2.4} /> : null}
             </View>
             <Body style={{ flex: 1 }}>{l.name}</Body>
@@ -148,11 +161,12 @@ export function AddToListSheet({ visible, onClose, type, id }: { visible: boolea
       {creating ? (
         <InlineNewList
           onCreate={async (name) => {
-            const listId = await createList(db, name, kind);
-            await toggleListItem(db, listId, type, id);
+            await act(t('toast.listAdded', { name }), async () => {
+              const listId = await createList(db, name, kind);
+              await toggleListItem(db, listId, type, id);
+            });
             setCreating(false);
             reload();
-            bump();
           }}
         />
       ) : (

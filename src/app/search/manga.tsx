@@ -11,7 +11,7 @@ import { Icon } from '@/ui/Icon';
 import { Body, Cover, Field, H1, IconButton, Row, Screen, Serif, Small } from '@/ui/kit';
 
 export default function SearchManga() {
-  const { t, theme, db, bump } = useApp();
+  const { t, theme, db, act } = useApp();
   const { colors } = theme;
   const params = useLocalSearchParams<{ q?: string }>();
   const [q, setQ] = useState(params.q ?? '');
@@ -33,14 +33,22 @@ export default function SearchManga() {
   const isbnInfo = results?.[0]?.isbnSeries ? { series: results[0].isbnSeries, volume: results[0].isbnVolume ?? null } : null;
 
   const open = async (r: MangaResult & { localId?: number; isbnVolume?: number | null }) => {
-    let id = r.localId;
-    if (!id) {
-      const { type: _type, ...m } = r;
-      id = await insertManga(db, { ...m, status: 'planned', enriched: 1 });
+    const vol = r.isbnVolume;
+    if (r.localId && !vol) {
+      router.replace(`/manga/${r.localId}`);
+      return;
     }
-    // Chi scansiona il codice di un volume ce l'ha in mano: lo segna come posseduto.
-    if (r.isbnVolume) await setVolume(db, id, r.isbnVolume, { owned: true });
-    bump();
+    const message = r.localId ? t('toast.volOwned', { n: vol ?? 0 }) : t('toast.added', { title: r.title });
+    const id = await act(message, async () => {
+      let mid = r.localId;
+      if (!mid) {
+        const { type: _type, localId: _l, isbnVolume: _v, ...m } = r;
+        mid = await insertManga(db, { ...m, status: 'planned', enriched: 1 });
+      }
+      // Chi scansiona il codice di un volume ce l'ha in mano: lo segna come posseduto.
+      if (vol) await setVolume(db, mid, vol, { owned: true });
+      return mid;
+    });
     router.replace(`/manga/${id}`);
   };
 

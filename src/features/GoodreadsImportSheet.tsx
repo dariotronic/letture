@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
+import { checkMangaTitles, type MangaCheck } from '@/api/manga';
 import type { ImportedBook } from '@/import/goodreads';
 import { useApp } from '@/state/app';
 import { Icon } from '@/ui/Icon';
@@ -10,9 +11,13 @@ import { Sheet } from './shelf';
 
 export type GoodreadsSplit = { books: ImportedBook[]; manga: ImportedBook[] };
 
+const BATCH = 10;
+
 /**
  * Anteprima dell'import da Goodreads: mostra i titoli che sembrano manga, già spuntati se
  * l'editore è di manga, e lascia correggere la scelta prima di importare.
+ * Gli altri titoli vengono cercati su AniList mentre l'anteprima è aperta: quelli trovati
+ * compaiono senza spunta, perché anche un romanzo può avere un adattamento manga.
  */
 export function GoodreadsImportSheet({
   rows,
@@ -25,7 +30,47 @@ export function GoodreadsImportSheet({
 }) {
   const { t, theme } = useApp();
   const { colors } = theme;
-  const candidates = rows.filter((r) => r.manga !== 'no');
+  // Titoli da controllare su AniList, una volta per serie.
+  const toCheck = useMemo(() => {
+    const bySeries = new Map<string, { title: string; authors: string[]; ids: string[] }>();
+    for (const r of rows) {
+      if (r.manga !== 'no') continue;
+      const key = `${r.mangaSeries.toLowerCase()}|${r.authors[0] ?? ''}`;
+      const e = bySeries.get(key) ?? { title: r.mangaSeries, authors: r.authors, ids: [] };
+      e.ids.push(r.goodreadsId);
+      bySeries.set(key, e);
+    }
+    return [...bySeries.values()];
+  }, [rows]);
+  const [ani, setAni] = useState<{ done: number; found: Map<string, MangaCheck>; failed: boolean }>({ done: 0, found: new Map(), failed: false });
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      for (let i = 0; i < toCheck.length && alive; i += BATCH) {
+        const batch = toCheck.slice(i, i + BATCH);
+        const res = await checkMangaTitles(batch).catch(() => null);
+        if (!alive) return;
+        if (!res) {
+          setAni((prev) => ({ ...prev, failed: true }));
+          return;
+        }
+        setAni((prev) => {
+          const found = new Map(prev.found);
+          batch.forEach((b, j) => {
+            if (res[j] !== 'no') for (const id of b.ids) found.set(id, res[j]);
+          });
+          return { done: Math.min(toCheck.length, i + BATCH), found, failed: false };
+        });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [toCheck]);
+
+  const candidates = rows.filter((r) => r.manga !== 'no' || ani.found.has(r.goodreadsId));
+  const checking = !ani.failed && ani.done < toCheck.length;
   const [checked, setChecked] = useState(() => new Set(candidates.filter((r) => r.manga === 'yes').map((r) => r.goodreadsId)));
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -82,7 +127,15 @@ export function GoodreadsImportSheet({
                   </View>
                   <View style={{ flex: 1 }}>
                     <Body numberOfLines={2}>{r.title}</Body>
-                    <Small numberOfLines={1}>{[r.authors[0], r.publisher].filter(Boolean).join(' · ')}</Small>
+                    <Small numberOfLines={1}>
+                      {[
+                        r.authors[0],
+                        r.publisher,
+                        ani.found.get(r.goodreadsId) === 'manga' ? t('import.grOnAnilist') : ani.found.get(r.goodreadsId) === 'title' ? t('import.grOnAnilistTitle') : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Small>
                   </View>
                 </Pressable>
               );
@@ -90,6 +143,13 @@ export function GoodreadsImportSheet({
           </View>
         </>
       ) : null}
+      {checking && !progress ? (
+        <Row gap={10}>
+          <ActivityIndicator color={colors.primary} size="small" />
+          <Small>{t('import.grChecking', { done: ani.done, total: toCheck.length })}</Small>
+        </Row>
+      ) : null}
+      {ani.failed ? <Small>{t('import.grCheckFailed')}</Small> : null}
       {progress ? (
         <Row gap={10}>
           <ActivityIndicator color={colors.primary} />

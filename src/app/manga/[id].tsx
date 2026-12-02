@@ -1,14 +1,14 @@
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { mangaCoverOptions } from '@/api/manga';
-import { deleteItem, getManga, getVolumes, setReadUpTo, setVolume, updateManga } from '@/db/repo';
+import { deleteItem, getManga, getVolumes, setReadUpTo, setVolume, setVolumeTotal, updateManga } from '@/db/repo';
 import type { MangaStatus } from '@/db/types';
+import { moveMangaToBooks } from '@/features/convert';
 import { CoverSheet } from '@/features/CoverSheet';
-import { deleteCustomCover } from '@/features/customCover';
 import { NotesSection } from '@/features/notes';
 import { AddToListSheet, confirm } from '@/features/shelf';
 import { useApp, useData } from '@/state/app';
@@ -22,7 +22,7 @@ const STATUSES: MangaStatus[] = ['reading', 'paused', 'completed', 'planned', 'd
 export default function MangaDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const mangaId = Number(id);
-  const { t, theme, db, bump } = useApp();
+  const { t, theme, db, act, lang } = useApp();
   const { colors } = theme;
   const { width } = useWindowDimensions();
   const { data } = useData(async (d) => ({ manga: await getManga(d, mangaId), volumes: await getVolumes(d, mangaId) }), [mangaId]);
@@ -30,14 +30,18 @@ export default function MangaDetail() {
   const [tab, setTab] = useState<'notes' | 'plot'>('notes');
   const [lists, setLists] = useState(false);
   const [coverSheet, setCoverSheet] = useState(false);
-  // Volumi mostrati in più con il "+": è un minimo, non si somma ai volumi già segnati.
-  const [shown, setShown] = useState(0);
+  const [moving, setMoving] = useState(false);
   const m = data?.manga;
+  // Il manga non c'è più (eliminato, spostato o aggiunta annullata): si torna indietro.
+  const gone = data !== undefined && data.manga === null;
+  useEffect(() => {
+    if (gone && router.canGoBack()) router.back();
+  }, [gone]);
   if (!m || !data) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
   const vols = new Map(data.volumes.map((v) => [v.number, v]));
-  const maxKnown = Math.max(m.total_volumes, ...data.volumes.map((v) => v.number), 0);
-  const count = Math.max(maxKnown, shown);
+  // Totale: quello della serie o il volume più alto segnato. "+" e "−" lo cambiano davvero.
+  const count = Math.max(m.total_volumes, ...data.volumes.map((v) => v.number), 0);
   const readCount = data.volumes.filter((v) => v.read).length;
   const ownedCount = data.volumes.filter((v) => v.owned).length;
   const cols = 8;
@@ -47,10 +51,21 @@ export default function MangaDetail() {
 
   const toggle = async (n: number) => {
     const v = vols.get(n);
-    if (mode === 'read') await setVolume(db, m.id, n, { read: !v?.read });
-    else await setVolume(db, m.id, n, { owned: !v?.owned });
     Haptics.selectionAsync().catch(() => undefined);
-    bump();
+    if (mode === 'read') await act(t(v?.read ? 'toast.volUnread' : 'toast.volRead', { n }), () => setVolume(db, m.id, n, { read: !v?.read }));
+    else await act(t(v?.owned ? 'toast.volNotOwned' : 'toast.volOwned', { n }), () => setVolume(db, m.id, n, { owned: !v?.owned }));
+  };
+  const setTotal = (n: number) => act(t('toast.volTotal', { n }), () => setVolumeTotal(db, m.id, n));
+  const num = (v: number) => (lang === 'it' ? String(v).replace('.', ',') : String(v));
+  const tileStyle = {
+    width: tile,
+    height: Math.round(tile * 1.25),
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderStyle: 'dashed' as const,
+    borderColor: colors.border,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   };
 
   return (
@@ -63,9 +78,7 @@ export default function MangaDetail() {
             label={t('common.delete')}
             onPress={async () => {
               if (await confirm(t('manga.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
-                await deleteItem(db, 'manga', m.id);
-                deleteCustomCover(m.cover_url);
-                bump();
+                await act(t('toast.deleted', { title: m.title }), () => deleteItem(db, 'manga', m.id));
                 router.back();
               }
             }}
@@ -143,23 +156,14 @@ export default function MangaDetail() {
               key={s}
               label={t(`manga.statusOne.${s}`)}
               active={m.status === s}
-              onPress={async () => {
-                await updateManga(db, m.id, { status: s });
-                bump();
-              }}
+              onPress={() => act(t('toast.status', { s: t(`manga.statusOne.${s}`) }), () => updateManga(db, m.id, { status: s }))}
             />
           ))}
         </Chips>
 
         <View style={{ gap: 6 }}>
           <Label>{t('common.yourRating')}</Label>
-          <BookRating
-            value={m.rating}
-            onChange={async (v) => {
-              await updateManga(db, m.id, { rating: v });
-              bump();
-            }}
-          />
+          <BookRating value={m.rating} onChange={(v) => act(v ? t('toast.rating', { v: num(v) }) : t('toast.ratingRemoved'), () => updateManga(db, m.id, { rating: v }))} />
         </View>
 
         <View style={{ gap: 12 }}>
@@ -192,9 +196,8 @@ export default function MangaDetail() {
                   accessibilityLabel={`${t('home.volumeN', { n })}${read ? `, ${t('manga.readOne')}` : ''}${owned ? `, ${t('manga.ownedOne')}` : ''}`}
                   onPress={() => toggle(n)}
                   onLongPress={async () => {
-                    await setReadUpTo(db, m.id, n);
                     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-                    bump();
+                    await act(t('toast.readUpTo', { n }), () => setReadUpTo(db, m.id, n));
                   }}
                   style={{
                     width: tile,
@@ -210,24 +213,17 @@ export default function MangaDetail() {
                 </Pressable>
               );
             })}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('manga.addVolume')}
-              onPress={() => setShown(count + 1)}
-              style={{
-                width: tile,
-                height: Math.round(tile * 1.25),
-                borderRadius: 6,
-                borderWidth: 1.5,
-                borderStyle: 'dashed',
-                borderColor: colors.border,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('manga.addVolume')} onPress={() => setTotal(count + 1)} style={tileStyle}>
               <Text style={{ fontFamily: F.semi, fontSize: 16, color: colors.muted }}>+</Text>
             </Pressable>
+            {count > 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={t('manga.removeVolume')} onPress={() => setTotal(count - 1)} style={tileStyle}>
+                <Text style={{ fontFamily: F.semi, fontSize: 16, color: colors.muted }}>−</Text>
+              </Pressable>
+            ) : null}
           </View>
           <Small>{t('manga.longPressHint')}</Small>
+          <Small>{t('manga.totalHint')}</Small>
         </View>
 
         <Row gap={22} style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -247,6 +243,28 @@ export default function MangaDetail() {
         {tab === 'notes' ? <NotesSection type="manga" id={m.id} /> : <Body>{m.synopsis ?? '—'}</Body>}
 
         <Button kind="secondary" title={t('lists.addTo')} onPress={() => setLists(true)} />
+        <Button
+          kind="ghost"
+          small
+          icon="book"
+          title={t('manga.moveToBooks')}
+          loading={moving}
+          onPress={async () => {
+            // Un libro non ha volumi: se ne sono segnati più d'uno, lo dice prima.
+            if (
+              data.volumes.length > 1 &&
+              !(await confirm(t('manga.moveToBooksConfirm', { n: data.volumes.length }), t('manga.moveToBooks'), t('common.cancel'), { danger: false }))
+            )
+              return;
+            setMoving(true);
+            try {
+              const bookId = await act(t('toast.movedToBooks'), () => moveMangaToBooks(db, m));
+              router.replace(`/book/${bookId}`);
+            } catch {
+              setMoving(false);
+            }
+          }}
+        />
       </ScrollView>
       <AddToListSheet visible={lists} onClose={() => setLists(false)} type="manga" id={m.id} />
       <CoverSheet
@@ -255,10 +273,7 @@ export default function MangaDetail() {
         current={m.cover_url}
         fileKey={`manga-${m.id}`}
         loadOptions={() => mangaCoverOptions(m)}
-        onSet={async (url) => {
-          await updateManga(db, m.id, { cover_url: url });
-          bump();
-        }}
+        onSet={(url) => act(url ? t('toast.cover') : t('toast.coverRemoved'), () => updateManga(db, m.id, { cover_url: url }))}
       />
     </SafeAreaView>
   );

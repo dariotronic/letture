@@ -11,7 +11,7 @@ import { Icon } from '@/ui/Icon';
 import { Body, Card, Cover, Empty, H2, Progress, Row, Screen, Serif, Small } from '@/ui/kit';
 
 export default function Home() {
-  const { t, name, theme, lang, db, bump } = useApp();
+  const { t, name, theme, lang, db, act } = useApp();
   const { colors } = theme;
   const year = new Date().getFullYear();
   const { data } = useData(async (d) => {
@@ -79,14 +79,18 @@ export default function Home() {
                 <Cover uri={b.cover_url} title={b.title} width={78} />
                 <View style={{ flex: 1, gap: 6 }}>
                   <Small style={{ color: colors.primary, fontFamily: F.semi, textTransform: 'uppercase' }}>{t('common.book')}</Small>
-                  <Serif numberOfLines={2} style={{ fontSize: 19 }}>{b.title}</Serif>
+                  <Serif numberOfLines={2} style={{ fontSize: 19 }}>
+                    {b.title}
+                  </Serif>
                   <Small numberOfLines={1}>{b.authors.join(', ')}</Small>
                   <View style={{ flex: 1 }} />
                   {b.pages ? (
                     <>
                       <Row style={{ justifyContent: 'space-between' }}>
                         <Small>{t('book.progress', { page: b.current_page ?? 0, total: b.pages })}</Small>
-                        <Small muted={false} style={{ fontFamily: F.semi }}>{Math.round(pct * 100)}%</Small>
+                        <Small muted={false} style={{ fontFamily: F.semi }}>
+                          {Math.round(pct * 100)}%
+                        </Small>
                       </Row>
                       <Progress value={pct} />
                     </>
@@ -110,10 +114,7 @@ export default function Home() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={t('home.markRead', { n: next })}
-                    onPress={async () => {
-                      await setVolume(db, m.id, next, { read: true });
-                      bump();
-                    }}
+                    onPress={() => act(t('toast.volReadOf', { n: next, title: m.title }), () => setVolume(db, m.id, next, { read: true }))}
                     style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name="check" color={colors.primary} size={20} strokeWidth={2.2} />
                   </Pressable>

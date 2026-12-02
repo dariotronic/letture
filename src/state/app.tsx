@@ -6,8 +6,11 @@ import { AppState, useColorScheme } from 'react-native';
 import { enrichBook, findCover } from '@/api/books';
 import { fetchMangaByMalId } from '@/api/manga';
 import { getSetting, setSetting, updateBook, updateManga, getManga } from '@/db/repo';
+import { undoBegin, undoMark, undoRange } from '@/db/undo';
+import { cleanupCustomCovers } from '@/features/customCover';
 import { STRINGS, format, type Lang, type StringKey } from '@/i18n/strings';
 import { buildTheme, DEFAULT_SEED, type Seed, type Theme } from '@/theme/buildTheme';
+import { showToast } from '@/ui/toast';
 import { canCheck, EMPTY_UPDATE_STATE, type Release, type UpdateState } from '@/updates/logic';
 import { checkLatestRelease } from '@/updates/updater';
 
@@ -38,6 +41,11 @@ type Ctx = Settings & {
   /** Contatore che cambia a ogni modifica dei dati: le schermate lo usano per ricaricare. */
   dataVersion: number;
   bump: () => void;
+  /**
+   * Esegue un'azione dell'utente che modifica i dati e mostra un toast con "Annulla".
+   * Il messaggio può dipendere dal risultato. Se l'azione fallisce, l'errore passa al chiamante.
+   */
+  act: <T>(message: string | ((result: T) => string), fn: () => Promise<T>, opts?: { ms?: number }) => Promise<T>;
   release: Release | null;
   checkForUpdate: (manual?: boolean) => Promise<UpdateCheck>;
   enrichment: { done: number; total: number } | null;
@@ -74,6 +82,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const enriching = useRef(false);
   const updateRef = useRef<UpdateState>(EMPTY_UPDATE_STATE);
   const checking = useRef(false);
+  const langRef = useRef<Lang>(deviceLang());
 
   useEffect(() => {
     (async () => {
@@ -84,12 +93,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       updateRef.current = { ...EMPTY_UPDATE_STATE, ...((loaded.updateState as UpdateState | undefined) ?? {}) };
       loaded.updateState = updateRef.current;
+      if (loaded.lang) langRef.current = loaded.lang as Lang;
       setS((prev) => ({ ...prev, ...loaded, ready: true }));
+      // Copertine e foto non più usate (anche quelle tenute per poter annullare un'eliminazione).
+      cleanupCustomCovers(db).catch(() => undefined);
     })();
   }, [db]);
 
   const update = useCallback(
     async (patch: Partial<Omit<Settings, 'ready'>>) => {
+      if (patch.lang) langRef.current = patch.lang;
       setS((prev) => ({ ...prev, ...patch }));
       for (const [k, v] of Object.entries(patch)) await setSetting(db, k, v);
     },
@@ -97,6 +110,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const bump = useCallback(() => setDataVersion((v) => v + 1), []);
+
+  const act = useCallback(
+    async <T,>(message: string | ((result: T) => string), fn: () => Promise<T>, opts?: { ms?: number }): Promise<T> => {
+      const start = await undoBegin(db);
+      const result = await fn();
+      const end = await undoMark(db);
+      bump();
+      const text = typeof message === 'function' ? message(result) : message;
+      showToast(text, {
+        ms: opts?.ms,
+        undo:
+          end > start
+            ? async () => {
+                await undoRange(db, start, end);
+                bump();
+                showToast(STRINGS[langRef.current]['toast.undone']);
+              }
+            : undefined,
+      });
+      return result;
+    },
+    [db, bump],
+  );
 
   const dark = s.themeMode === 'system' ? system === 'dark' : s.themeMode === 'dark';
   const theme = useMemo(() => buildTheme(s.palette ?? DEFAULT_SEED, dark), [s.palette, dark]);
@@ -217,8 +253,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [s.ready, s.onboarded, runEnrichment]);
 
   const value = useMemo<Ctx>(
-    () => ({ ...s, db, theme, t, update, dataVersion, bump, release, checkForUpdate, enrichment, runEnrichment, runCoverSearch }),
-    [s, db, theme, t, update, dataVersion, bump, release, checkForUpdate, enrichment, runEnrichment, runCoverSearch],
+    () => ({ ...s, db, theme, t, update, dataVersion, bump, act, release, checkForUpdate, enrichment, runEnrichment, runCoverSearch }),
+    [s, db, theme, t, update, dataVersion, bump, act, release, checkForUpdate, enrichment, runEnrichment, runCoverSearch],
   );
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

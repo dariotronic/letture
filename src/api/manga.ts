@@ -2,7 +2,7 @@ import type { NewManga } from '@/db/repo';
 
 import { coverOptions, isIsbn, lookupIsbn, type CoverOption } from './books';
 import { getJson, rateLimited } from './http';
-import { splitVolume } from './match';
+import { authorMatches, splitVolume, titleMatches } from './match';
 
 /**
  * Fonte principale: AniList (GraphQL, collega ogni opera al suo id MyAnimeList).
@@ -47,11 +47,8 @@ function cleanDescription(d: string | null): string | null {
 }
 
 function fromAniList(m: AMedia): MangaResult {
-  const authors = [
-    ...new Set(m.staff.edges.filter((e) => /story|art|original/i.test(e.role)).map((e) => e.node.name.full)),
-  ];
-  const status =
-    m.status === 'RELEASING' ? 'ongoing' : m.status === 'HIATUS' ? 'hiatus' : m.status === 'FINISHED' || m.status === 'CANCELLED' ? 'finished' : null;
+  const authors = [...new Set(m.staff.edges.filter((e) => /story|art|original/i.test(e.role)).map((e) => e.node.name.full))];
+  const status = m.status === 'RELEASING' ? 'ongoing' : m.status === 'HIATUS' ? 'hiatus' : m.status === 'FINISHED' || m.status === 'CANCELLED' ? 'finished' : null;
   return {
     mal_id: m.idMal,
     type: m.format ? (FORMAT[m.format] ?? m.format) : null,
@@ -142,10 +139,7 @@ const withTimeout = (ms: number) => {
 
 export async function searchManga(q: string): Promise<MangaResult[]> {
   try {
-    const d = await gql<{ Page: { media: AMedia[] } }>(
-      `query($q:String){Page(perPage:20){media(search:$q,type:MANGA,sort:SEARCH_MATCH){${FIELDS}}}}`,
-      { q },
-    );
+    const d = await gql<{ Page: { media: AMedia[] } }>(`query($q:String){Page(perPage:20){media(search:$q,type:MANGA,sort:SEARCH_MATCH){${FIELDS}}}}`, { q });
     return d.Page.media.map(fromAniList);
   } catch {
     const r = await jikan(() =>
@@ -166,9 +160,7 @@ export async function fetchMangaByMalId(malId: number): Promise<MangaResult | nu
     // passa alla riserva
   }
   try {
-    const r = await jikan(() =>
-      getJson<{ data: JManga }>(`https://api.jikan.moe/v4/manga/${malId}/full`, { signal: withTimeout(10000) }),
-    );
+    const r = await jikan(() => getJson<{ data: JManga }>(`https://api.jikan.moe/v4/manga/${malId}/full`, { signal: withTimeout(10000) }));
     return fromJikan(r.data);
   } catch {
     return null;
@@ -200,4 +192,40 @@ export async function mangaCoverOptions(m: { title: string; title_en: string | n
   for (const r of ani.slice(0, 6)) if (r.cover_url && !out.some((o) => o.url === r.cover_url)) out.push({ url: r.cover_url, label: `AniList · ${r.title}` });
   for (const o of editions) if (!out.some((x) => x.url === o.url)) out.push(o);
   return out.slice(0, 24);
+}
+
+type ACheck = {
+  format: string | null;
+  title: { romaji: string | null; english: string | null; native: string | null };
+  synonyms: string[];
+  staff: { edges: { node: { name: { full: string | null } } }[] };
+};
+
+export type MangaCheck = 'manga' | 'title' | 'no';
+
+/**
+ * Controlla su AniList se dei titoli sono manga, dieci per richiesta (AniList permette di chiedere
+ * più ricerche insieme). 'manga': titolo e autore coincidono; 'title': coincide solo il titolo; 'no'.
+ */
+export async function checkMangaTitles(items: { title: string; authors: string[] }[]): Promise<MangaCheck[]> {
+  if (items.length === 0) return [];
+  const decl = items.map((_, i) => `$q${i}:String`).join(',');
+  const body = items
+    .map((_, i) => `m${i}:Page(perPage:5){media(search:$q${i},type:MANGA){format title{romaji english native} synonyms staff(perPage:8){edges{node{name{full}}}}}}`)
+    .join(' ');
+  const vars = Object.fromEntries(items.map((it, i) => [`q${i}`, it.title]));
+  const d = await gql<Record<string, { media: ACheck[] }>>(`query(${decl}){${body}}`, vars);
+  return items.map((it, i) => {
+    let best: MangaCheck = 'no';
+    for (const m of d[`m${i}`]?.media ?? []) {
+      // I romanzi (anche light novel) restano libri.
+      if (m.format !== 'MANGA' && m.format !== 'ONE_SHOT') continue;
+      const titles = [m.title.romaji, m.title.english, m.title.native, ...m.synonyms].filter((x): x is string => !!x);
+      if (!titles.some((x) => titleMatches(it.title, x))) continue;
+      const staff = m.staff.edges.map((e) => e.node.name.full ?? '').join(' ');
+      if (it.authors.length && authorMatches(it.authors, staff)) return 'manga';
+      best = 'title';
+    }
+    return best;
+  });
 }

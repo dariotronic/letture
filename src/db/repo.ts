@@ -82,12 +82,7 @@ export async function getBook(db: SQLiteDatabase, id: number): Promise<Book | nu
 }
 
 export async function listBooks(db: SQLiteDatabase, status?: BookStatus): Promise<Book[]> {
-  const order =
-    status === 'read'
-      ? 'COALESCE(finished_at, added_at) DESC'
-      : status === 'to_read'
-        ? 'added_at DESC'
-        : 'added_at DESC';
+  const order = status === 'read' ? 'COALESCE(finished_at, added_at) DESC' : status === 'to_read' ? 'added_at DESC' : 'added_at DESC';
   const rows = status
     ? await db.getAllAsync<Row>(`SELECT * FROM books WHERE status = ? ORDER BY ${order}`, status)
     : await db.getAllAsync<Row>(`SELECT * FROM books ORDER BY added_at DESC`);
@@ -102,9 +97,30 @@ export async function countBooksByStatus(db: SQLiteDatabase): Promise<Record<Boo
 }
 
 const BOOK_FIELDS = new Set([
-  'title', 'series', 'year', 'original_year', 'publisher', 'pages', 'isbn', 'isbn13', 'language', 'description',
-  'cover_url', 'source', 'source_id', 'status', 'current_page', 'rating', 'review', 'owned', 'started_at',
-  'finished_at', 'read_count', 'enriched', 'authors', 'contributors',
+  'title',
+  'series',
+  'year',
+  'original_year',
+  'publisher',
+  'pages',
+  'isbn',
+  'isbn13',
+  'language',
+  'description',
+  'cover_url',
+  'source',
+  'source_id',
+  'status',
+  'current_page',
+  'rating',
+  'review',
+  'owned',
+  'started_at',
+  'finished_at',
+  'read_count',
+  'enriched',
+  'authors',
+  'contributors',
 ]);
 
 export async function updateBook(db: SQLiteDatabase, id: number, patch: Partial<Book>): Promise<void> {
@@ -207,9 +223,24 @@ export async function countMangaByStatus(db: SQLiteDatabase): Promise<Record<Man
 }
 
 const MANGA_FIELDS = new Set([
-  'title', 'title_en', 'title_ja', 'year_start', 'year_end', 'pub_status', 'magazine', 'demographic', 'synopsis',
-  'cover_url', 'total_volumes', 'total_chapters', 'status', 'rating', 'enriched',
-  'authors', 'genres', 'mal_id',
+  'title',
+  'title_en',
+  'title_ja',
+  'year_start',
+  'year_end',
+  'pub_status',
+  'magazine',
+  'demographic',
+  'synopsis',
+  'cover_url',
+  'total_volumes',
+  'total_chapters',
+  'status',
+  'rating',
+  'enriched',
+  'authors',
+  'genres',
+  'mal_id',
 ]);
 
 export async function updateManga(db: SQLiteDatabase, id: number, patch: Partial<Manga>): Promise<void> {
@@ -226,12 +257,7 @@ export async function getVolumes(db: SQLiteDatabase, mangaId: number): Promise<M
   return db.getAllAsync<MangaVolume>('SELECT * FROM manga_volumes WHERE manga_id = ? ORDER BY number', mangaId);
 }
 
-export async function setVolume(
-  db: SQLiteDatabase,
-  mangaId: number,
-  number: number,
-  patch: { read?: boolean; owned?: boolean; rating?: number | null },
-): Promise<void> {
+export async function setVolume(db: SQLiteDatabase, mangaId: number, number: number, patch: { read?: boolean; owned?: boolean; rating?: number | null }): Promise<void> {
   await db.runAsync('INSERT OR IGNORE INTO manga_volumes (manga_id, number) VALUES (?, ?)', mangaId, number);
   if (patch.read !== undefined)
     await db.runAsync(
@@ -242,10 +268,15 @@ export async function setVolume(
       mangaId,
       number,
     );
-  if (patch.owned !== undefined)
-    await db.runAsync('UPDATE manga_volumes SET owned = ? WHERE manga_id = ? AND number = ?', patch.owned ? 1 : 0, mangaId, number);
-  if (patch.rating !== undefined)
-    await db.runAsync('UPDATE manga_volumes SET rating = ? WHERE manga_id = ? AND number = ?', patch.rating, mangaId, number);
+  if (patch.owned !== undefined) await db.runAsync('UPDATE manga_volumes SET owned = ? WHERE manga_id = ? AND number = ?', patch.owned ? 1 : 0, mangaId, number);
+  if (patch.rating !== undefined) await db.runAsync('UPDATE manga_volumes SET rating = ? WHERE manga_id = ? AND number = ?', patch.rating, mangaId, number);
+}
+
+/** Cambia il numero di volumi della serie: quelli oltre il nuovo totale spariscono, con i loro segni. */
+export async function setVolumeTotal(db: SQLiteDatabase, mangaId: number, total: number): Promise<void> {
+  const n = Math.max(0, total);
+  await db.runAsync('DELETE FROM manga_volumes WHERE manga_id = ? AND number > ?', mangaId, n);
+  await db.runAsync('UPDATE manga SET total_volumes = ? WHERE id = ?', n, mangaId);
 }
 
 /** Segna come letti i volumi da 1 a `upTo` (senza data se `date` è null) e come non letti i successivi. */
@@ -253,12 +284,7 @@ export async function setReadUpTo(db: SQLiteDatabase, mangaId: number, upTo: num
   await db.withTransactionAsync(async () => {
     for (let n = 1; n <= upTo; n++) {
       await db.runAsync('INSERT OR IGNORE INTO manga_volumes (manga_id, number) VALUES (?, ?)', mangaId, n);
-      await db.runAsync(
-        'UPDATE manga_volumes SET read = 1, read_at = COALESCE(read_at, ?) WHERE manga_id = ? AND number = ? AND read = 0',
-        date,
-        mangaId,
-        n,
-      );
+      await db.runAsync('UPDATE manga_volumes SET read = 1, read_at = COALESCE(read_at, ?) WHERE manga_id = ? AND number = ? AND read = 0', date, mangaId, n);
     }
     await db.runAsync('UPDATE manga_volumes SET read = 0, read_at = NULL WHERE manga_id = ? AND number > ?', mangaId, upTo);
   });
@@ -271,15 +297,7 @@ export async function listNotes(db: SQLiteDatabase, type: ItemType, id: number):
 }
 
 export async function addNote(db: SQLiteDatabase, n: Omit<Note, 'id' | 'created_at'>): Promise<void> {
-  await db.runAsync(
-    'INSERT INTO notes (item_type, item_id, kind, text, location, created_at) VALUES (?,?,?,?,?,?)',
-    n.item_type,
-    n.item_id,
-    n.kind,
-    n.text,
-    n.location,
-    now(),
-  );
+  await db.runAsync('INSERT INTO notes (item_type, item_id, kind, text, location, created_at) VALUES (?,?,?,?,?,?)', n.item_type, n.item_id, n.kind, n.text, n.location, now());
 }
 
 export async function deleteNote(db: SQLiteDatabase, id: number): Promise<void> {
@@ -287,10 +305,7 @@ export async function deleteNote(db: SQLiteDatabase, id: number): Promise<void> 
 }
 
 export async function listLists(db: SQLiteDatabase, kind: List['kind']): Promise<List[]> {
-  return db.getAllAsync<List>(
-    `SELECT l.*, (SELECT COUNT(*) FROM list_items i WHERE i.list_id = l.id) count FROM lists l WHERE kind = ? ORDER BY created_at`,
-    kind,
-  );
+  return db.getAllAsync<List>(`SELECT l.*, (SELECT COUNT(*) FROM list_items i WHERE i.list_id = l.id) count FROM lists l WHERE kind = ? ORDER BY created_at`, kind);
 }
 
 export async function getList(db: SQLiteDatabase, id: number): Promise<List | null> {
@@ -351,18 +366,31 @@ export type ArchiveEntry = {
 
 export async function archive(db: SQLiteDatabase, year: number | null): Promise<ArchiveEntry[]> {
   const like = year ? `${year}-%` : '%';
-  const books = await db.getAllAsync<Row>(
-    `SELECT id, title, cover_url, finished_at date, rating, pages FROM books WHERE status = 'read' AND finished_at LIKE ?`,
-    like,
-  );
+  const books = await db.getAllAsync<Row>(`SELECT id, title, cover_url, finished_at date, rating, pages FROM books WHERE status = 'read' AND finished_at LIKE ?`, like);
   const vols = await db.getAllAsync<Row>(
     `SELECT m.id, m.title, m.cover_url, v.read_at date, COALESCE(v.rating, m.rating) rating, v.number volume
      FROM manga_volumes v JOIN manga m ON m.id = v.manga_id WHERE v.read = 1 AND v.read_at LIKE ?`,
     like,
   );
   return [
-    ...books.map((r) => ({ type: 'book' as const, id: Number(r.id), title: String(r.title), cover_url: (r.cover_url as string) ?? null, date: String(r.date), rating: (r.rating as number) ?? null, pages: (r.pages as number) ?? null })),
-    ...vols.map((r) => ({ type: 'manga' as const, id: Number(r.id), title: String(r.title), cover_url: (r.cover_url as string) ?? null, date: String(r.date), rating: (r.rating as number) ?? null, volume: Number(r.volume) })),
+    ...books.map((r) => ({
+      type: 'book' as const,
+      id: Number(r.id),
+      title: String(r.title),
+      cover_url: (r.cover_url as string) ?? null,
+      date: String(r.date),
+      rating: (r.rating as number) ?? null,
+      pages: (r.pages as number) ?? null,
+    })),
+    ...vols.map((r) => ({
+      type: 'manga' as const,
+      id: Number(r.id),
+      title: String(r.title),
+      cover_url: (r.cover_url as string) ?? null,
+      date: String(r.date),
+      rating: (r.rating as number) ?? null,
+      volume: Number(r.volume),
+    })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -377,16 +405,13 @@ export async function archiveYears(db: SQLiteDatabase): Promise<number[]> {
 /* ---------------------------------- import --------------------------------- */
 
 export async function importBooks(db: SQLiteDatabase, books: ImportedBook[]): Promise<{ added: number; skipped: number; ids: number[] }> {
-  let added = 0, skipped = 0;
+  let added = 0,
+    skipped = 0;
   const ids: number[] = [];
   const listCache = new Map<string, number>();
   await db.withTransactionAsync(async () => {
     for (const b of books) {
-      const exists = await db.getFirstAsync<{ id: number }>(
-        'SELECT id FROM books WHERE goodreads_id = ? OR (isbn13 IS NOT NULL AND isbn13 = ?)',
-        b.goodreadsId,
-        b.isbn13,
-      );
+      const exists = await db.getFirstAsync<{ id: number }>('SELECT id FROM books WHERE goodreads_id = ? OR (isbn13 IS NOT NULL AND isbn13 = ?)', b.goodreadsId, b.isbn13);
       if (exists) {
         skipped++;
         continue;
@@ -431,7 +456,8 @@ export async function importBooks(db: SQLiteDatabase, books: ImportedBook[]): Pr
 }
 
 export async function importManga(db: SQLiteDatabase, list: ImportedManga[]): Promise<{ added: number; skipped: number; ids: number[] }> {
-  let added = 0, skipped = 0;
+  let added = 0,
+    skipped = 0;
   const ids: number[] = [];
   await db.withTransactionAsync(async () => {
     for (const m of list) {
@@ -490,10 +516,7 @@ export async function restoreBackup(db: SQLiteDatabase, backup: Backup): Promise
       for (const row of backup.tables[t] ?? []) {
         const cols = Object.keys(row).filter((c) => allowed.has(c));
         if (cols.length === 0) continue;
-        await db.runAsync(
-          `INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
-          ...cols.map((c) => row[c] as string | number | null),
-        );
+        await db.runAsync(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, ...cols.map((c) => row[c] as string | number | null));
       }
     }
   });

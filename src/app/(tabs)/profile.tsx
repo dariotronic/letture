@@ -14,13 +14,14 @@ import type { ImportedBook } from '@/import/goodreads';
 import { useApp, type ThemeMode } from '@/state/app';
 import { installedVersion } from '@/updates/updater';
 import { notify } from '@/ui/dialog';
+import { showToast } from '@/ui/toast';
 import { F } from '@/ui/fonts';
 import { Icon } from '@/ui/Icon';
 import { Button, Field, H1, Label, Row, Screen, Segmented, Small } from '@/ui/kit';
 
 export default function Profile() {
   const app = useApp();
-  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, runEnrichment, runCoverSearch, checkForUpdate, updateState, avatar } = app;
+  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, act, runEnrichment, runCoverSearch, checkForUpdate, updateState, avatar } = app;
   const { colors } = theme;
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(name);
@@ -64,9 +65,11 @@ export default function Profile() {
           if (!list) return;
           const ok = await confirm(t('import.previewManga', { n: list.length, skip: 0 }), t('import.confirm'), t('common.cancel'), { danger: false });
           if (!ok) return;
-          const r = await importManga(db, list);
-          bump();
-          notify(`${t('import.previewManga', { n: r.added, skip: r.skipped })}\n\n${t('import.done')}`);
+          await act(
+            (r) => `${t('import.previewManga', { n: r.added, skip: r.skipped })} ${t('import.done')}`,
+            () => importManga(db, list),
+            { ms: 10000 },
+          );
           runEnrichment();
         }),
     },
@@ -75,9 +78,7 @@ export default function Profile() {
       label: t('profile.covers'),
       onPress: () =>
         run('covers', async () => {
-          const r = await runCoverSearch();
-          if (!r) notify(t('profile.busy'));
-          else notify(r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r));
+          await act((r) => (!r ? t('profile.busy') : r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r)), runCoverSearch, { ms: 8000 });
         }),
     },
     {
@@ -85,7 +86,7 @@ export default function Profile() {
       label: t('profile.exportBackup'),
       onPress: () =>
         run('export', async () => {
-          if (await saveBackup(db)) notify(t('backup.saved'));
+          if (await saveBackup(db)) showToast(t('backup.saved'));
         }),
     },
     {
@@ -102,7 +103,7 @@ export default function Profile() {
           for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar'] as const) patch[k] = await getSetting(db, k, app[k]);
           await update({ ...patch, onboarded: true });
           bump();
-          notify(t('backup.restored'));
+          showToast(t('backup.restored'));
         }),
     },
   ];
@@ -229,14 +230,24 @@ export default function Profile() {
           onClose={() => setGrRows(null)}
           onImport={async ({ books, manga }, onProgress) => {
             try {
-              const r = await importBooks(db, books);
-              const m = manga.length ? await importGoodreadsManga(db, manga, onProgress) : null;
-              bump();
+              await act(
+                ({ r, m }) =>
+                  [
+                    t('import.previewBooks', { n: r.added, skip: r.skipped }),
+                    m ? t('import.grMangaDone', { added: m.added, merged: m.merged }) : null,
+                    m?.moved ? t('import.grMoved', { n: m.moved }) : null,
+                    t('import.done'),
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
+                async () => {
+                  const r = await importBooks(db, books);
+                  const m = manga.length ? await importGoodreadsManga(db, manga, onProgress) : null;
+                  return { r, m };
+                },
+                { ms: 10000 },
+              );
               setGrRows(null);
-              const lines = [t('import.previewBooks', { n: r.added, skip: r.skipped })];
-              if (m) lines.push(t('import.grMangaDone', { added: m.added, merged: m.merged }));
-              if (m?.moved) lines.push(t('import.grMoved', { n: m.moved }));
-              await notify(`${lines.join('\n')}\n\n${t('import.done')}`);
               runEnrichment();
             } catch {
               setGrRows(null);

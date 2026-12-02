@@ -9,7 +9,7 @@ import { F } from '@/ui/fonts';
 import { Icon, type IconName } from '@/ui/Icon';
 import { Small } from '@/ui/kit';
 
-import { deleteCustomCover, pickCustomCover } from './customCover';
+import { pickCustomCover } from './customCover';
 import { Sheet } from './shelf';
 
 type Props = {
@@ -21,7 +21,7 @@ type Props = {
   fileKey: string;
   /** Alternative trovate online. */
   loadOptions: () => Promise<CoverOption[]>;
-  onSet: (url: string | null) => Promise<void>;
+  onSet: (url: string | null) => Promise<unknown>;
 };
 
 /** Cambio copertina di un libro o di un manga: foto, galleria, alternative trovate online o nessuna. */
@@ -38,7 +38,6 @@ export function CoverSheet({ visible, onClose, current, fileKey, loadOptions, on
   };
 
   const apply = async (url: string | null) => {
-    if (url !== current) deleteCustomCover(current);
     await onSet(url);
     close();
   };
@@ -107,7 +106,13 @@ export function CoverSheet({ visible, onClose, current, fileKey, loadOptions, on
           {options.map((o) => {
             const on = o.url === current;
             return (
-              <Pressable key={o.url} accessibilityRole="button" accessibilityLabel={o.label} accessibilityState={{ selected: on }} onPress={() => apply(o.url)} style={{ width: '30%', gap: 4 }}>
+              <Pressable
+                key={o.url}
+                accessibilityRole="button"
+                accessibilityLabel={o.label}
+                accessibilityState={{ selected: on }}
+                onPress={() => apply(o.url)}
+                style={{ width: '30%', gap: 4 }}>
                 <Image
                   source={{ uri: o.url }}
                   contentFit="cover"
