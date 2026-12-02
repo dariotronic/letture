@@ -3,14 +3,13 @@ import { useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, useColorScheme } from 'react-native';
 
-import { enrichBook, findCover, setGoogleBooksKey } from '@/api/books';
+import { enrichBook, findCover } from '@/api/books';
 import { fetchMangaByMalId } from '@/api/manga';
 import { getSetting, setSetting, updateBook, updateManga, getManga } from '@/db/repo';
 import { STRINGS, format, type Lang, type StringKey } from '@/i18n/strings';
 import { buildTheme, DEFAULT_SEED, type Seed, type Theme } from '@/theme/buildTheme';
-import { throttle } from '@/updates/logic';
-import type { Release } from '@/updates/logic';
-import { fetchNewerRelease } from '@/updates/updater';
+import { canCheck, EMPTY_UPDATE_STATE, type Release, type UpdateState } from '@/updates/logic';
+import { checkLatestRelease } from '@/updates/updater';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type Favorite = { type: 'book' | 'manga'; title: string; author: string | null; cover: string | null };
@@ -24,10 +23,12 @@ type Settings = {
   themeMode: ThemeMode;
   palette: StoredPalette | null;
   favorite: Favorite | null;
-  updateChecks: number[];
-  /** Chiave Google Books inserita dall'utente (facoltativa). */
-  googleBooksKey: string | null;
+  /** Foto profilo (file locale) o null per l'iniziale del nome. */
+  avatar: string | null;
+  updateState: UpdateState;
 };
+
+export type UpdateCheck = { result: 'newer' | 'none' | 'error' } | { result: 'wait'; waitMs: number };
 
 type Ctx = Settings & {
   db: SQLiteDatabase;
@@ -38,7 +39,7 @@ type Ctx = Settings & {
   dataVersion: number;
   bump: () => void;
   release: Release | null;
-  checkForUpdate: (manual?: boolean) => Promise<'newer' | 'none' | 'throttled' | 'error'>;
+  checkForUpdate: (manual?: boolean) => Promise<UpdateCheck>;
   enrichment: { done: number; total: number } | null;
   runEnrichment: () => void;
   /** Cerca la copertina solo per i libri che non ce l'hanno; restituisce quante ne ha trovate. */
@@ -47,7 +48,7 @@ type Ctx = Settings & {
 
 const AppCtx = createContext<Ctx | null>(null);
 
-const KEYS: (keyof Omit<Settings, 'ready'>)[] = ['onboarded', 'name', 'lang', 'themeMode', 'palette', 'favorite', 'updateChecks', 'googleBooksKey'];
+const KEYS: (keyof Omit<Settings, 'ready'>)[] = ['onboarded', 'name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar', 'updateState'];
 
 function deviceLang(): Lang {
   return getLocales()[0]?.languageCode === 'it' ? 'it' : 'en';
@@ -64,14 +65,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     themeMode: 'system',
     palette: null,
     favorite: null,
-    updateChecks: [],
-    googleBooksKey: null,
+    avatar: null,
+    updateState: EMPTY_UPDATE_STATE,
   });
   const [dataVersion, setDataVersion] = useState(0);
   const [release, setRelease] = useState<Release | null>(null);
   const [enrichment, setEnrichment] = useState<{ done: number; total: number } | null>(null);
   const enriching = useRef(false);
-  const checksRef = useRef<number[]>([]);
+  const updateRef = useRef<UpdateState>(EMPTY_UPDATE_STATE);
+  const checking = useRef(false);
 
   useEffect(() => {
     (async () => {
@@ -80,15 +82,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const v = await getSetting<unknown>(db, k, undefined);
         if (v !== undefined) (loaded as Record<string, unknown>)[k] = v;
       }
-      checksRef.current = (loaded.updateChecks as number[]) ?? [];
-      setGoogleBooksKey((loaded.googleBooksKey as string | null) ?? null);
+      updateRef.current = { ...EMPTY_UPDATE_STATE, ...((loaded.updateState as UpdateState | undefined) ?? {}) };
+      loaded.updateState = updateRef.current;
       setS((prev) => ({ ...prev, ...loaded, ready: true }));
     })();
   }, [db]);
 
   const update = useCallback(
     async (patch: Partial<Omit<Settings, 'ready'>>) => {
-      if ('googleBooksKey' in patch) setGoogleBooksKey(patch.googleBooksKey ?? null);
       setS((prev) => ({ ...prev, ...patch }));
       for (const [k, v] of Object.entries(patch)) await setSetting(db, k, v);
     },
@@ -100,31 +101,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const dark = s.themeMode === 'system' ? system === 'dark' : s.themeMode === 'dark';
   const theme = useMemo(() => buildTheme(s.palette ?? DEFAULT_SEED, dark), [s.palette, dark]);
 
-  const t = useCallback(
-    (key: StringKey, params?: Record<string, string | number>) => format(STRINGS[s.lang][key] ?? key, params),
-    [s.lang],
-  );
+  const t = useCallback((key: StringKey, params?: Record<string, string | number>) => format(STRINGS[s.lang][key] ?? key, params), [s.lang]);
 
   const checkForUpdate = useCallback(
-    async (manual = false): Promise<'newer' | 'none' | 'throttled' | 'error'> => {
-      if (__DEV__ && !manual) return 'none';
+    async (manual = false): Promise<UpdateCheck> => {
+      if (__DEV__ && !manual) return { result: 'none' };
+      if (checking.current) return { result: 'wait', waitMs: 0 };
       const nowMs = Date.now();
-      const { allowed, recent } = throttle(checksRef.current, nowMs);
-      if (!allowed) return 'throttled';
-      checksRef.current = [...recent, nowMs];
-      await update({ updateChecks: checksRef.current });
+      const can = canCheck(updateRef.current, nowMs, manual);
+      if (!can.ok) return manual ? { result: 'wait', waitMs: can.waitMs } : { result: 'none' };
+      checking.current = true;
       try {
-        const rel = await fetchNewerRelease();
-        setRelease(rel);
-        return rel ? 'newer' : 'none';
+        const r = await checkLatestRelease(updateRef.current, nowMs);
+        updateRef.current = r.state;
+        await update({ updateState: r.state });
+        if (!r.ok) return r.state.blockedUntil ? { result: 'wait', waitMs: r.state.blockedUntil - nowMs } : { result: 'error' };
+        setRelease(r.release);
+        return { result: r.release ? 'newer' : 'none' };
       } catch {
-        return 'error';
+        return { result: 'error' };
+      } finally {
+        checking.current = false;
       }
     },
     [update],
   );
 
-  // Controllo all'apertura e al ritorno in primo piano (il limite di 5/ora vale per entrambi).
+  // Controllo all'apertura e al ritorno in primo piano, nei limiti chiesti da GitHub.
   useEffect(() => {
     if (!s.ready) return;
     checkForUpdate();

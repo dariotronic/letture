@@ -1,33 +1,36 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { getSetting } from '@/db/repo';
 import { importBooks, importManga, pickBackup, pickGoodreads, pickMal, restoreBackup, saveBackup } from '@/features/dataTransfer';
+import { AvatarPicker } from '@/features/avatar';
 import { EnrichmentBar } from '@/features/EnrichmentBar';
-import { GoogleKeySection } from '@/features/GoogleKeySection';
+import { importGoodreadsManga } from '@/features/goodreadsManga';
+import { GoodreadsImportSheet } from '@/features/GoodreadsImportSheet';
 import { confirm } from '@/features/shelf';
 import { UpdateBanner } from '@/features/UpdateBanner';
+import type { ImportedBook } from '@/import/goodreads';
 import { useApp, type ThemeMode } from '@/state/app';
-import { throttle } from '@/updates/logic';
 import { installedVersion } from '@/updates/updater';
+import { notify } from '@/ui/dialog';
 import { F } from '@/ui/fonts';
 import { Icon } from '@/ui/Icon';
 import { Button, Field, H1, Label, Row, Screen, Segmented, Small } from '@/ui/kit';
 
 export default function Profile() {
   const app = useApp();
-  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, runEnrichment, runCoverSearch, checkForUpdate, updateChecks } = app;
+  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, runEnrichment, runCoverSearch, checkForUpdate, updateState, avatar } = app;
   const { colors } = theme;
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(name);
   const [busy, setBusy] = useState<string | null>(null);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
+  const [grRows, setGrRows] = useState<ImportedBook[] | null>(null);
 
   // Orologio aggiornato solo dopo un controllo, per non leggere Date.now() nel render.
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const recent = throttle(updateChecks, nowMs).recent;
-  const last = recent.length ? Math.max(...recent) : null;
+  const last = updateState.lastCheck;
   const minutes = last ? Math.max(0, Math.round((nowMs - last) / 60000)) : null;
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -35,7 +38,7 @@ export default function Profile() {
     try {
       await fn();
     } catch {
-      Alert.alert('', t('import.invalid'));
+      notify(t('import.invalid'));
     } finally {
       setBusy(null);
     }
@@ -48,14 +51,8 @@ export default function Profile() {
       label: t('profile.importGoodreads'),
       onPress: () =>
         run('gr', async () => {
-          const books = await pickGoodreads();
-          if (!books) return;
-          const ok = await confirm(t('import.previewBooks', { n: books.length, skip: 0 }), t('import.confirm'), t('common.cancel'));
-          if (!ok) return;
-          const r = await importBooks(db, books);
-          bump();
-          Alert.alert('', `${t('import.previewBooks', { n: r.added, skip: r.skipped })}\n\n${t('import.done')}`);
-          runEnrichment();
+          const rows = await pickGoodreads();
+          if (rows) setGrRows(rows);
         }),
     },
     {
@@ -65,11 +62,11 @@ export default function Profile() {
         run('mal', async () => {
           const list = await pickMal();
           if (!list) return;
-          const ok = await confirm(t('import.previewManga', { n: list.length, skip: 0 }), t('import.confirm'), t('common.cancel'));
+          const ok = await confirm(t('import.previewManga', { n: list.length, skip: 0 }), t('import.confirm'), t('common.cancel'), { danger: false });
           if (!ok) return;
           const r = await importManga(db, list);
           bump();
-          Alert.alert('', `${t('import.previewManga', { n: r.added, skip: r.skipped })}\n\n${t('import.done')}`);
+          notify(`${t('import.previewManga', { n: r.added, skip: r.skipped })}\n\n${t('import.done')}`);
           runEnrichment();
         }),
     },
@@ -79,8 +76,8 @@ export default function Profile() {
       onPress: () =>
         run('covers', async () => {
           const r = await runCoverSearch();
-          if (!r) Alert.alert('', t('profile.busy'));
-          else Alert.alert('', r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r));
+          if (!r) notify(t('profile.busy'));
+          else notify(r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r));
         }),
     },
     {
@@ -88,7 +85,7 @@ export default function Profile() {
       label: t('profile.exportBackup'),
       onPress: () =>
         run('export', async () => {
-          if (await saveBackup(db)) Alert.alert('', t('backup.saved'));
+          if (await saveBackup(db)) notify(t('backup.saved'));
         }),
     },
     {
@@ -102,10 +99,10 @@ export default function Profile() {
           await restoreBackup(db, b);
           // Ricarica le impostazioni salvate nel backup (nome, colori, lingua…).
           const patch: Record<string, unknown> = {};
-          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite', 'googleBooksKey'] as const) patch[k] = await getSetting(db, k, app[k]);
+          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar'] as const) patch[k] = await getSetting(db, k, app[k]);
           await update({ ...patch, onboarded: true });
           bump();
-          Alert.alert('', t('backup.restored'));
+          notify(t('backup.restored'));
         }),
     },
   ];
@@ -117,9 +114,7 @@ export default function Profile() {
       <EnrichmentBar />
 
       <Row gap={14}>
-        <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: F.title, fontSize: 24, color: colors.onPrimary }}>{(name || '?').slice(0, 1).toUpperCase()}</Text>
-        </View>
+        <AvatarPicker value={avatar} name={name} onChange={(uri) => update({ avatar: uri })} />
         <View style={{ flex: 1, gap: 4 }}>
           {editingName ? (
             <Field
@@ -201,14 +196,10 @@ export default function Profile() {
       </View>
       <Small style={{ marginTop: -8 }}>{t('profile.importHint')}</Small>
 
-      <GoogleKeySection />
-
       <Row style={{ justifyContent: 'space-between' }}>
         <View style={{ gap: 2, flex: 1 }}>
           <Text style={{ fontFamily: F.semi, fontSize: 13, color: colors.text }}>{t('profile.version', { v: installedVersion() })}</Text>
-          <Small style={{ fontSize: 11 }}>
-            {checkMsg ?? (minutes !== null ? t('profile.lastCheck', { when: `${minutes} min`, n: recent.length }) : t('profile.neverChecked'))}
-          </Small>
+          <Small style={{ fontSize: 11 }}>{checkMsg ?? (minutes !== null ? t('profile.lastCheck', { n: minutes }) : t('profile.neverChecked'))}</Small>
         </View>
         <Button
           small
@@ -219,11 +210,41 @@ export default function Profile() {
             run('check', async () => {
               const r = await checkForUpdate(true);
               setNowMs(Date.now());
-              setCheckMsg(r === 'none' ? t('profile.upToDate') : r === 'throttled' ? t('profile.lastCheck', { when: `${minutes ?? 0} min`, n: 5 }) : r === 'error' ? t('common.error') : null);
+              setCheckMsg(
+                r.result === 'none'
+                  ? t('profile.upToDate')
+                  : r.result === 'wait'
+                    ? t('profile.githubWait', { n: Math.max(1, Math.ceil(r.waitMs / 60000)) })
+                    : r.result === 'error'
+                      ? t('common.error')
+                      : null,
+              );
             })
           }
         />
       </Row>
+      {grRows ? (
+        <GoodreadsImportSheet
+          rows={grRows}
+          onClose={() => setGrRows(null)}
+          onImport={async ({ books, manga }, onProgress) => {
+            try {
+              const r = await importBooks(db, books);
+              const m = manga.length ? await importGoodreadsManga(db, manga, onProgress) : null;
+              bump();
+              setGrRows(null);
+              const lines = [t('import.previewBooks', { n: r.added, skip: r.skipped })];
+              if (m) lines.push(t('import.grMangaDone', { added: m.added, merged: m.merged }));
+              if (m?.moved) lines.push(t('import.grMoved', { n: m.moved }));
+              await notify(`${lines.join('\n')}\n\n${t('import.done')}`);
+              runEnrichment();
+            } catch {
+              setGrRows(null);
+              notify(t('common.error'));
+            }
+          }}
+        />
+      ) : null}
     </Screen>
   );
 }

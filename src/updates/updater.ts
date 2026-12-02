@@ -2,9 +2,7 @@ import * as Application from 'expo-application';
 import { File, Paths } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 
-import { getJson } from '@/api/http';
-
-import { compareVersions, parseRelease, type Release } from './logic';
+import { blockedUntil, compareVersions, parseRelease, type Release, type UpdateState } from './logic';
 
 export const REPO = 'dariotronic/letture';
 
@@ -12,14 +10,25 @@ export function installedVersion(): string {
   return Application.nativeApplicationVersion ?? '0.0.0';
 }
 
-/** Chiede a GitHub l'ultima release e la restituisce solo se è più recente di quella installata. */
-export async function fetchNewerRelease(): Promise<Release | null> {
-  const r = await getJson<Parameters<typeof parseRelease>[0]>(`https://api.github.com/repos/${REPO}/releases/latest`, {
-    headers: { Accept: 'application/vnd.github+json' },
-  });
-  const rel = parseRelease(r);
-  if (!rel) return null;
-  return compareVersions(rel.version, installedVersion()) > 0 ? rel : null;
+/**
+ * Chiede a GitHub l'ultima release (con ETag) e restituisce il nuovo stato del controllo
+ * e la release, solo se è più recente di quella installata.
+ */
+export async function checkLatestRelease(prev: UpdateState, nowMs: number): Promise<{ state: UpdateState; release: Release | null; ok: boolean }> {
+  const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  if (prev.etag) headers['If-None-Match'] = prev.etag;
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers });
+  const state: UpdateState = { ...prev, lastCheck: nowMs, blockedUntil: blockedUntil(res.status, (k) => res.headers.get(k), nowMs) };
+  if (res.status === 304) {
+    // Niente di nuovo: vale la release già letta.
+  } else if (res.ok) {
+    state.cached = parseRelease(await res.json());
+    state.etag = res.headers.get('etag');
+  } else {
+    return { state, release: null, ok: false };
+  }
+  const rel = state.cached;
+  return { state, release: rel && compareVersions(rel.version, installedVersion()) > 0 ? rel : null, ok: true };
 }
 
 /** Scarica l'APK nella cache con avanzamento. */

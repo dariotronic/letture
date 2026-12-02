@@ -2,7 +2,7 @@
 
 Letture is an Android app for tracking what you read: books and manga, with ratings, notes, readlists and a yearly archive. It replaces Goodreads and imports from MyAnimeList. Everything is stored on the phone.
 
-It is distributed only through GitHub Releases. There is no Play Store build. The app checks for a new release when it starts (at most 5 checks per hour), then downloads and installs it itself.
+It is distributed only through GitHub Releases. There is no Play Store build. The app checks for a new release when it starts and when it comes back to the foreground, then downloads and installs it itself. The check follows GitHub's API rules: conditional requests with ETag, no requests while GitHub asks to wait (`Retry-After`, `X-RateLimit-Remaining: 0`), and at most one automatic check per minute.
 
 ## Install
 
@@ -82,7 +82,8 @@ Without those variables the release build is signed with the debug key. That is 
 
 ## Data
 
-- Books: Google Books, with Open Library as fallback.
-- Manga: AniList, with Jikan (MyAnimeList) as fallback.
-- Italian manga editions: Google Books, or entered by hand.
+- Books: Google Books, with Open Library as fallback. Covers also come from Apple Books.
+- Manga: AniList, with Jikan (MyAnimeList) as fallback. A volume's ISBN is resolved to its series through Open Library.
+- Goodreads exports mix books and manga: titles from manga publishers are proposed as manga before importing, grouped by series.
+- Covers for books and manga can be replaced with a photo, a gallery image or an alternative found online.
 - Backup: Profile → Export backup writes a JSON file to a folder you choose. Restore backup reads it back.

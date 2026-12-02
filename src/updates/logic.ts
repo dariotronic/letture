@@ -1,16 +1,51 @@
-export const MAX_CHECKS_PER_HOUR = 5;
-const HOUR = 60 * 60 * 1000;
+/**
+ * Controllo aggiornamenti su GitHub senza un tetto fisso, ma rispettando le regole di GitHub:
+ * richieste condizionali con ETag (una risposta 304 non pesa sul limite di 60 richieste/ora per IP),
+ * nessuna richiesta finché GitHub chiede di aspettare (Retry-After o X-RateLimit-Remaining a 0),
+ * e al più un controllo automatico al minuto, così aprire e chiudere l'app non fa raffiche di richieste.
+ */
+export const MIN_AUTO_INTERVAL = 60 * 1000;
 
-/** Tiene solo i controlli dell'ultima ora e dice se se ne può fare un altro. */
-export function throttle(checks: number[], nowMs: number): { allowed: boolean; recent: number[] } {
-  const recent = checks.filter((t) => nowMs - t < HOUR && t <= nowMs);
-  return { allowed: recent.length < MAX_CHECKS_PER_HOUR, recent };
+export type UpdateState = {
+  etag: string | null;
+  /** Ultima release letta, riusata quando GitHub risponde 304. */
+  cached: Release | null;
+  lastCheck: number | null;
+  /** Fino a quando GitHub ha chiesto di non fare richieste. */
+  blockedUntil: number | null;
+};
+
+export const EMPTY_UPDATE_STATE: UpdateState = { etag: null, cached: null, lastCheck: null, blockedUntil: null };
+
+export function canCheck(s: UpdateState, nowMs: number, manual: boolean): { ok: true } | { ok: false; waitMs: number } {
+  if (s.blockedUntil && nowMs < s.blockedUntil) return { ok: false, waitMs: s.blockedUntil - nowMs };
+  if (!manual && s.lastCheck && nowMs - s.lastCheck < MIN_AUTO_INTERVAL && nowMs >= s.lastCheck) return { ok: false, waitMs: s.lastCheck + MIN_AUTO_INTERVAL - nowMs };
+  return { ok: true };
+}
+
+/** Da quando si può tornare a chiedere, secondo gli header di risposta di GitHub (null = subito). */
+export function blockedUntil(status: number, header: (name: string) => string | null, nowMs: number): number | null {
+  const retryAfter = parseInt(header('retry-after') ?? '', 10);
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return nowMs + retryAfter * 1000;
+  if (header('x-ratelimit-remaining') === '0') {
+    const reset = parseInt(header('x-ratelimit-reset') ?? '', 10);
+    if (Number.isFinite(reset)) return Math.max(nowMs, reset * 1000);
+  }
+  // Limite secondario senza indicazioni: GitHub consiglia di aspettare almeno un minuto.
+  if (status === 403 || status === 429) return nowMs + 60 * 1000;
+  return null;
 }
 
 /** Confronto semver semplice ("v1.10.0" > "1.9.3"). Ritorna >0 se a è più recente di b. */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
-  const pb = b.replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pa = a
+    .replace(/^v/, '')
+    .split(/[.-]/)
+    .map((x) => parseInt(x, 10) || 0);
+  const pb = b
+    .replace(/^v/, '')
+    .split(/[.-]/)
+    .map((x) => parseInt(x, 10) || 0);
   for (let i = 0; i < 3; i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d !== 0) return d;
@@ -41,6 +76,11 @@ export function releaseBullets(notes: string, max = 4): string[] {
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => /^[-*]\s+/.test(l))
-    .map((l) => l.replace(/^[-*]\s+/, '').replace(/\s*\(\[?[0-9a-f]{7,}\]?.*\)\s*$/, '').replace(/\*\*/g, ''))
+    .map((l) =>
+      l
+        .replace(/^[-*]\s+/, '')
+        .replace(/\s*\(\[?[0-9a-f]{7,}\]?.*\)\s*$/, '')
+        .replace(/\*\*/g, ''),
+    )
     .slice(0, max);
 }
