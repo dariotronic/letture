@@ -4,7 +4,7 @@ import type { ImportedBook } from '@/import/goodreads';
 import type { ImportedManga } from '@/import/mal';
 
 import { TABLES } from './schema';
-import { type Book, type BookStatus, type ItemType, type List, type Manga, type MangaStatus, type MangaVolume, type Note, now, today } from './types';
+import { type Book, type BookStatus, type ItemType, type List, type Manga, type MangaStatus, type MangaVolume, type Note, type SeriesKind, now, today } from './types';
 
 const json = (v: unknown) => JSON.stringify(v ?? []);
 const parseArr = (v: unknown): string[] => {
@@ -163,11 +163,14 @@ export type NewManga = Partial<Omit<Manga, 'id' | 'added_at'>> & { title: string
 
 export async function insertManga(db: SQLiteDatabase, m: NewManga): Promise<number> {
   const r = await db.runAsync(
-    `INSERT INTO manga (mal_id, title, title_en, title_ja, authors, year_start, year_end, pub_status, magazine,
+    `INSERT INTO manga (kind, mal_id, gcd_id, publisher, title, title_en, title_ja, authors, year_start, year_end, pub_status, magazine,
       demographic, genres, synopsis, cover_url, total_volumes, total_chapters, status, rating,
       added_at, enriched)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    m.kind ?? 'manga',
     m.mal_id ?? null,
+    m.gcd_id ?? null,
+    m.publisher ?? null,
     m.title,
     m.title_en ?? null,
     m.title_ja ?? null,
@@ -195,6 +198,11 @@ export async function getManga(db: SQLiteDatabase, id: number): Promise<Manga | 
   return r ? toManga(r) : null;
 }
 
+export async function getComicByGcdId(db: SQLiteDatabase, gcdId: number): Promise<Manga | null> {
+  const r = await db.getFirstAsync<Row>('SELECT * FROM manga WHERE gcd_id = ?', gcdId);
+  return r ? toManga(r) : null;
+}
+
 export async function getMangaByMalId(db: SQLiteDatabase, malId: number): Promise<Manga | null> {
   const r = await db.getFirstAsync<Row>('SELECT * FROM manga WHERE mal_id = ?', malId);
   return r ? toManga(r) : null;
@@ -208,15 +216,15 @@ const MANGA_PROGRESS = `SELECT m.*,
   (SELECT COALESCE(MAX(number), 0) FROM manga_volumes v WHERE v.manga_id = m.id AND v.read = 1) last_read
   FROM manga m`;
 
-export async function listManga(db: SQLiteDatabase, status?: MangaStatus): Promise<MangaWithProgress[]> {
+export async function listManga(db: SQLiteDatabase, status?: MangaStatus, kind: SeriesKind = 'manga'): Promise<MangaWithProgress[]> {
   const rows = status
-    ? await db.getAllAsync<Row>(`${MANGA_PROGRESS} WHERE m.status = ? ORDER BY m.added_at DESC`, status)
-    : await db.getAllAsync<Row>(`${MANGA_PROGRESS} ORDER BY m.added_at DESC`);
+    ? await db.getAllAsync<Row>(`${MANGA_PROGRESS} WHERE m.kind = ? AND m.status = ? ORDER BY m.added_at DESC`, kind, status)
+    : await db.getAllAsync<Row>(`${MANGA_PROGRESS} WHERE m.kind = ? ORDER BY m.added_at DESC`, kind);
   return rows.map((r) => ({ ...toManga(r), read_count: Number(r.read_count), owned_count: Number(r.owned_count), last_read: Number(r.last_read) }));
 }
 
-export async function countMangaByStatus(db: SQLiteDatabase): Promise<Record<MangaStatus, number>> {
-  const rows = await db.getAllAsync<{ status: MangaStatus; n: number }>('SELECT status, COUNT(*) n FROM manga GROUP BY status');
+export async function countMangaByStatus(db: SQLiteDatabase, kind: SeriesKind = 'manga'): Promise<Record<MangaStatus, number>> {
+  const rows = await db.getAllAsync<{ status: MangaStatus; n: number }>('SELECT status, COUNT(*) n FROM manga WHERE kind = ? GROUP BY status', kind);
   const out: Record<MangaStatus, number> = { reading: 0, paused: 0, completed: 0, planned: 0, dropped: 0 };
   for (const r of rows) out[r.status] = r.n;
   return out;
@@ -241,6 +249,9 @@ const MANGA_FIELDS = new Set([
   'authors',
   'genres',
   'mal_id',
+  'gcd_id',
+  'publisher',
+  'kind',
 ]);
 
 export async function updateManga(db: SQLiteDatabase, id: number, patch: Partial<Manga>): Promise<void> {
@@ -345,7 +356,7 @@ export async function listItems(db: SQLiteDatabase, list: List): Promise<(Book |
     return rows.map(toBook);
   }
   const rows = await db.getAllAsync<Row>(
-    `SELECT * FROM (${MANGA_PROGRESS}) m JOIN list_items i ON m.id = i.item_id WHERE i.list_id = ? AND i.item_type = 'manga' ORDER BY i.position`,
+    `SELECT m.* FROM (${MANGA_PROGRESS}) m JOIN list_items i ON m.id = i.item_id WHERE i.list_id = ? AND i.item_type = 'manga' ORDER BY i.position`,
     list.id,
   );
   return rows.map((r) => ({ ...toManga(r), read_count: Number(r.read_count), owned_count: Number(r.owned_count), last_read: Number(r.last_read) }));
@@ -362,13 +373,15 @@ export type ArchiveEntry = {
   rating: number | null;
   volume?: number;
   pages?: number | null;
+  /** Per le serie: manga o fumetto. */
+  kind?: SeriesKind;
 };
 
 export async function archive(db: SQLiteDatabase, year: number | null): Promise<ArchiveEntry[]> {
   const like = year ? `${year}-%` : '%';
   const books = await db.getAllAsync<Row>(`SELECT id, title, cover_url, finished_at date, rating, pages FROM books WHERE status = 'read' AND finished_at LIKE ?`, like);
   const vols = await db.getAllAsync<Row>(
-    `SELECT m.id, m.title, m.cover_url, v.read_at date, COALESCE(v.rating, m.rating) rating, v.number volume
+    `SELECT m.id, m.kind, m.title, m.cover_url, v.read_at date, COALESCE(v.rating, m.rating) rating, v.number volume
      FROM manga_volumes v JOIN manga m ON m.id = v.manga_id WHERE v.read = 1 AND v.read_at LIKE ?`,
     like,
   );
@@ -390,6 +403,7 @@ export async function archive(db: SQLiteDatabase, year: number | null): Promise<
       date: String(r.date),
       rating: (r.rating as number) ?? null,
       volume: Number(r.volume),
+      kind: (r.kind as SeriesKind) ?? 'manga',
     })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 }

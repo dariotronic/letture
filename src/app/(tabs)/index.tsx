@@ -12,36 +12,41 @@ import { Icon } from '@/ui/Icon';
 import { Body, Card, Cover, Empty, H2, Progress, Row, Screen, Serif, Small } from '@/ui/kit';
 
 export default function Home() {
-  const { t, name, avatar, theme, lang, db, act } = useApp();
+  const { t, name, avatar, theme, lang, db, act, sections } = useApp();
   const { colors } = theme;
   const year = new Date().getFullYear();
   const { data } = useData(async (d) => {
-    const [reading, mangaReading, recentBooks, recentManga, yearItems] = await Promise.all([
-      listBooks(d, 'reading'),
-      listManga(d, 'reading'),
-      listBooks(d),
-      listManga(d),
+    // Le sezioni spente non compaiono neanche qui; i loro dati restano.
+    const none = Promise.resolve([]);
+    const [reading, mangaReading, comicsReading, recentBooks, recentManga, recentComics, allItems] = await Promise.all([
+      sections.books ? listBooks(d, 'reading') : none,
+      sections.manga ? listManga(d, 'reading', 'manga') : none,
+      sections.comics ? listManga(d, 'reading', 'comic') : none,
+      sections.books ? listBooks(d) : none,
+      sections.manga ? listManga(d, undefined, 'manga') : none,
+      sections.comics ? listManga(d, undefined, 'comic') : none,
       archive(d, year),
     ]);
+    const yearItems = allItems.filter((i) => (i.type === 'book' ? sections.books : i.kind === 'comic' ? sections.comics : sections.manga));
     const recent = [
       ...recentBooks.slice(0, 8).map((b) => ({ type: 'book' as const, id: b.id, title: b.title, cover: b.cover_url, added: b.added_at })),
-      ...recentManga.slice(0, 8).map((m) => ({ type: 'manga' as const, id: m.id, title: m.title, cover: m.cover_url, added: m.added_at })),
+      ...[...recentManga, ...recentComics].slice(0, 16).map((m) => ({ type: 'manga' as const, id: m.id, title: m.title, cover: m.cover_url, added: m.added_at })),
     ]
       .sort((a, b) => b.added.localeCompare(a.added))
       .slice(0, 8);
     const books = yearItems.filter((i) => i.type === 'book');
     return {
       reading,
-      mangaReading,
+      mangaReading: [...mangaReading, ...comicsReading],
       recent,
       stats: {
         books: books.length,
         volumes: yearItems.length - books.length,
         pages: books.reduce((s, b) => s + (b.pages ?? 0), 0),
       },
-      empty: recentBooks.length === 0 && recentManga.length === 0,
+      empty: recentBooks.length === 0 && recentManga.length === 0 && recentComics.length === 0,
     };
-  });
+  }, [sections]);
 
   const hour = new Date().getHours();
   const greet: StringKey = hour < 13 ? 'home.greetingMorning' : hour < 18 ? 'home.greetingAfternoon' : 'home.greetingEvening';
@@ -105,7 +110,7 @@ export default function Home() {
               <Card key={`m${m.id}`} onPress={() => router.push(`/manga/${m.id}`)} accessibilityLabel={m.title} style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
                 <Cover uri={m.cover_url} title={m.title} width={46} />
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Small style={{ color: colors.primary, fontFamily: F.semi, textTransform: 'uppercase' }}>{t('common.manga')}</Small>
+                  <Small style={{ color: colors.primary, fontFamily: F.semi, textTransform: 'uppercase' }}>{t(m.kind === 'comic' ? 'common.comic' : 'common.manga')}</Small>
                   <Serif numberOfLines={1}>{m.title}</Serif>
                   <Small>{total ? t('home.volumeOf', { n: next, total }) : t('home.volumeN', { n: next })}</Small>
                 </View>

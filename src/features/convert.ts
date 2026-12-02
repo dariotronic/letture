@@ -1,9 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { bestComicMatch } from '@/api/comics';
 import { bestMangaMatch } from '@/api/manga';
 import { splitVolume } from '@/api/match';
-import { deleteItem, getMangaByMalId, getVolumes, insertBook, insertManga, setVolume, updateManga } from '@/db/repo';
-import type { Book, BookStatus, Manga, MangaStatus } from '@/db/types';
+import { deleteItem, getComicByGcdId, getManga, getMangaByMalId, getVolumes, insertBook, insertManga, setVolume, updateManga, type NewManga } from '@/db/repo';
+import type { Book, BookStatus, Manga, MangaStatus, SeriesKind } from '@/db/types';
+import type { Lang } from '@/i18n/strings';
 
 import { isCustomCover } from './customCover';
 
@@ -15,28 +17,46 @@ async function moveNotes(db: SQLiteDatabase, from: { type: 'book' | 'manga'; id:
   await db.runAsync('UPDATE notes SET item_type = ?, item_id = ? WHERE item_type = ? AND item_id = ?', to.type, to.id, from.type, from.id);
 }
 
+/** La serie già in libreria che corrisponde a quella trovata online, se c'è. */
+export async function existingSeries(db: SQLiteDatabase, kind: SeriesKind, match: NewManga | null, title: string): Promise<Manga | null> {
+  if (kind === 'manga') return match?.mal_id ? getMangaByMalId(db, match.mal_id) : null;
+  if (match?.gcd_id) return getComicByGcdId(db, match.gcd_id);
+  const r = await db.getFirstAsync<{ id: number }>("SELECT id FROM manga WHERE kind = 'comic' AND title = ? COLLATE NOCASE", match?.title || title);
+  return r ? getManga(db, r.id) : null;
+}
+
 /**
- * Un libro che in realtà è un volume manga: cerca la serie su AniList (o la unisce a quella già
- * in libreria), riporta stato, voto, letto/posseduto sul volume e sposta le note. Restituisce l'id del manga.
+ * Un libro che in realtà è un volume di una serie (manga o fumetto): cerca la serie online
+ * (AniList per i manga, Apple Books e GCD per i fumetti) o la unisce a quella già in libreria,
+ * riporta stato, voto, letto/posseduto sul volume e sposta le note. Restituisce l'id della serie.
  */
-export async function moveBookToManga(db: SQLiteDatabase, book: Book): Promise<number> {
+export async function moveBookToManga(db: SQLiteDatabase, book: Book, kind: SeriesKind = 'manga', lang: Lang = 'it'): Promise<number> {
   const fromSeries = book.series?.match(/^(.*?),?\s*#\s*(\d+)/);
   const fromTitle = splitVolume(book.title);
   const series = fromSeries?.[1].trim() || fromTitle.series;
   const volume = fromTitle.volume ?? (fromSeries ? parseInt(fromSeries[2], 10) : null) ?? 1;
 
-  const match = await bestMangaMatch(series).catch(() => null);
-  const existing = match?.mal_id ? await getMangaByMalId(db, match.mal_id) : null;
+  // Una graphic novel senza numero è una serie di un volume.
+  const match: NewManga | null =
+    kind === 'manga'
+      ? await bestMangaMatch(series)
+          .then((m) => (m ? (({ type: _t, ...rest }) => rest)(m) : null))
+          .catch(() => null)
+      : await bestComicMatch(series, book.authors, lang).catch(() => null);
+  const existing = await existingSeries(db, kind, match, series);
   let mangaId: number;
   if (existing) {
     mangaId = existing.id;
     if (existing.status === 'planned' && book.status !== 'to_read') await updateManga(db, mangaId, { status: toMangaStatus[book.status] });
   } else {
-    const { type: _type, ...data } = match ?? { type: null };
+    const data = match ?? {};
     // Una copertina scelta a mano vale più di quella trovata.
     const cover = isCustomCover(book.cover_url) ? book.cover_url : (match?.cover_url ?? book.cover_url);
     mangaId = await insertManga(db, {
       ...data,
+      kind,
+      publisher: match?.publisher ?? book.publisher,
+      total_volumes: match?.total_volumes || (fromTitle.volume || fromSeries ? volume : 1),
       title: match?.title || series,
       authors: match?.authors?.length ? match.authors : book.authors,
       synopsis: match?.synopsis ?? book.description,
@@ -93,4 +113,10 @@ export async function moveMangaToBooks(db: SQLiteDatabase, m: Manga): Promise<nu
   await moveNotes(db, { type: 'manga', id: m.id }, { type: 'book', id: bookId });
   await deleteItem(db, 'manga', m.id);
   return bookId;
+}
+
+/** Un manga che è un fumetto, o viceversa: cambia sezione con tutti i volumi e le note. Esce dalle liste dell'altra sezione. */
+export async function setSeriesKind(db: SQLiteDatabase, id: number, kind: SeriesKind): Promise<void> {
+  await db.runAsync("DELETE FROM list_items WHERE item_type = 'manga' AND item_id = ?", id);
+  await updateManga(db, id, { kind });
 }

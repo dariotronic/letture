@@ -102,6 +102,13 @@ const MIGRATIONS: string[] = [
   `,
   // 2: nuove fonti di copertine (Apple Books, ricerca per titolo): riprova i libri rimasti senza.
   `UPDATE books SET enriched = 0 WHERE cover_url IS NULL OR cover_url LIKE '%default=false%';`,
+  // 3: fumetti e graphic novel, serie a volumi come i manga nella stessa tabella (dati dal Grand Comics Database).
+  `
+  ALTER TABLE manga ADD COLUMN kind TEXT NOT NULL DEFAULT 'manga';
+  ALTER TABLE manga ADD COLUMN gcd_id INTEGER;
+  ALTER TABLE manga ADD COLUMN publisher TEXT;
+  CREATE INDEX manga_kind ON manga(kind, status);
+  `,
 ];
 
 export const TABLES = ['settings', 'books', 'manga', 'manga_volumes', 'notes', 'lists', 'list_items'] as const;

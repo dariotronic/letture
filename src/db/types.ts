@@ -33,9 +33,16 @@ export type Book = {
   enriched: number;
 };
 
+/** Una serie a volumi: un manga oppure un fumetto o graphic novel (stessa tabella, stessa scheda). */
+export type SeriesKind = 'manga' | 'comic';
+
 export type Manga = {
   id: number;
+  kind: SeriesKind;
   mal_id: number | null;
+  /** Id della serie sul Grand Comics Database, per i fumetti. */
+  gcd_id: number | null;
+  publisher: string | null;
   title: string;
   title_en: string | null;
   title_ja: string | null;
@@ -77,7 +84,10 @@ export type Note = {
   created_at: string;
 };
 
-export type List = { id: number; name: string; kind: 'books' | 'manga'; created_at: string; count?: number };
+export type List = { id: number; name: string; kind: 'books' | 'manga' | 'comics'; created_at: string; count?: number };
+
+/** Il tipo di lista che contiene una serie di questo tipo. */
+export const listKindOf = (kind: SeriesKind): List['kind'] => (kind === 'comic' ? 'comics' : 'manga');
 
 export const today = () => new Date().toISOString().slice(0, 10);
 export const now = () => new Date().toISOString();

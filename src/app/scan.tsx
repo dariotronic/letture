@@ -6,9 +6,9 @@ import { View } from 'react-native';
 import { useApp } from '@/state/app';
 import { Body, Button, H1, IconButton, Row, Screen } from '@/ui/kit';
 
-/** Inquadra il codice a barre (EAN-13) di un libro o di un volume manga e apre la ricerca per ISBN. */
+/** Inquadra il codice a barre (EAN-13) di un libro o di un volume (manga o fumetto) e apre la ricerca per ISBN. */
 export default function Scan() {
-  const { kind } = useLocalSearchParams<{ kind?: 'manga' }>();
+  const { kind } = useLocalSearchParams<{ kind?: 'manga' | 'comics' }>();
   const { t, theme } = useApp();
   const [permission, requestPermission] = useCameraPermissions();
   const done = useRef(false);
@@ -33,7 +33,7 @@ export default function Scan() {
             onBarcodeScanned={({ data }) => {
               if (done.current || !/^97[89]\d{10}$/.test(data)) return;
               done.current = true;
-              router.replace({ pathname: kind === 'manga' ? '/search/manga' : '/search/books', params: { q: data } });
+              router.replace({ pathname: kind === 'manga' ? '/search/manga' : kind === 'comics' ? '/search/comics' : '/search/books', params: { q: data } });
             }}
           />
         </View>

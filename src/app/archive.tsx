@@ -94,7 +94,7 @@ export default function Archive() {
                   {it.volume ? `, vol. ${it.volume}` : ''}
                 </Serif>
                 <Small style={{ fontSize: 11 }}>
-                  {t('archive.finishedOn', { type: it.type === 'book' ? t('common.book') : t('common.manga'), date: formatDate(it.date, lang) })}
+                  {t('archive.finishedOn', { type: it.type === 'book' ? t('common.book') : it.kind === 'comic' ? t('common.comic') : t('common.manga'), date: formatDate(it.date, lang) })}
                 </Small>
               </View>
               <RatingBadge value={it.rating} />

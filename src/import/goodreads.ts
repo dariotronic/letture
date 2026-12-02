@@ -32,6 +32,8 @@ export type ImportedBook = {
    * 'maybe': titolo da volume di una serie ("…, Vol. 3") con un editore qualsiasi; 'no': libro.
    */
   manga: 'yes' | 'maybe' | 'no';
+  /** Fumetto o graphic novel (editore, formato o scaffale di Goodreads), se non è un manga. */
+  comic: boolean;
   /** Serie e numero di volume, per i manga. */
   mangaSeries: string;
   volume: number | null;
@@ -39,7 +41,18 @@ export type ImportedBook = {
 
 /** Editori (ed etichette) che pubblicano soprattutto manga, in Italia e all'estero. */
 const MANGA_PUBLISHERS =
-  /j[\s-]?pop|star\s*comics|planet\s*manga|panini\s*(comics|manga)|dynit|\bgoen\b|rw\s*edizioni|flashbook|hikari|mangasenpai|toshokan|edizioni\s*star|viz\s*media|\bviz\b|kodansha|yen\s*press|seven\s*seas|dark\s*horse\s*manga|tokyopop|vertical\s*(comics|inc)|square\s*enix|shueisha|shogakukan|kadokawa|hakusensha|akita\s*shoten|futabasha|\bkana\b|ki-?oon|pika\s*[ée]dition|kurokawa|gl[ée]nat\s*manga|tonkam|carlsen\s*manga|egmont\s*manga|ivrea|denpa|ghost\s*ship|one\s*peace\s*books|udon\s*entertainment/i;
+  /j[\s-]?pop|star\s*comics|planet\s*manga|panini\s*manga|dynit|\bgoen\b|rw\s*edizioni|flashbook|hikari|mangasenpai|toshokan|edizioni\s*star|viz\s*media|\bviz\b|kodansha|yen\s*press|seven\s*seas|dark\s*horse\s*manga|tokyopop|vertical\s*(comics|inc)|square\s*enix|shueisha|shogakukan|kadokawa|hakusensha|akita\s*shoten|futabasha|\bkana\b|ki-?oon|pika\s*[ée]dition|kurokawa|gl[ée]nat\s*manga|tonkam|carlsen\s*manga|egmont\s*manga|ivrea|denpa|ghost\s*ship|one\s*peace\s*books|udon\s*entertainment/i;
+
+/** Editori (ed etichette) di fumetti e graphic novel, in Italia e all'estero. */
+const COMIC_PUBLISHERS =
+  /bonelli|\bbao\b|coconino|panini\s*comics|tunu[ée]|oblomov|eris\s*edizioni|saldapress|edizioni\s*bd|\blion\b|rizzoli\s*lizard|lizard|feltrinelli\s*comics|mondadori\s*comics|editoriale\s*cosmo|comicon|hazard\s*edizioni|001\s*edizioni|nicola\s*pesce|\bnpe\b|image\s*comics|\bdc\s*comics|\bdc\b|marvel|vertigo|dark\s*horse(?!\s*manga)|dynamite|\bidw\b|boom!?\s*studios|fantagraphics|drawn\s*(&|and)\s*quarterly|top\s*shelf|first\s*second|abrams\s*comicarts|self\s*made\s*hero|dargaud|casterman|dupuis|delcourt|le\s*lombard|futuropolis|humano[iï]des|carlsen(?!\s*manga)|reprodukt/i;
+
+/** Riconosce un fumetto da editore, formato e scaffali. */
+export function isComic(publisher: string | null, binding: string | null, shelves: string[]): boolean {
+  if (publisher && COMIC_PUBLISHERS.test(publisher)) return true;
+  if (binding && /comic|graphic\s*novel|fumett/i.test(binding)) return true;
+  return shelves.some((s) => /comic|graphic[-\s]*novel|fumett|bande[-\s]*dessin/i.test(s));
+}
 
 /** Riconosce un manga da editore, formato e titolo. */
 export function mangaKind(publisher: string | null, binding: string | null, title: string): 'yes' | 'maybe' | 'no' {
@@ -131,6 +144,7 @@ export function parseGoodreadsCsv(csv: string): ImportedBook[] {
         readCount: int(r['Read Count']) ?? 0,
         owned: (int(r['Owned Copies']) ?? 0) > 0,
         manga: mangaKind(publisher, binding, title),
+        comic: mangaKind(publisher, binding, title) !== 'yes' && isComic(publisher, binding, r['Bookshelves'] ? r['Bookshelves'].split(',').map((x) => x.trim()) : []),
         mangaSeries: fromSeries?.[1].trim() || fromTitle.series,
         volume: fromTitle.volume ?? (fromSeries ? parseInt(fromSeries[2], 10) : null),
       };
