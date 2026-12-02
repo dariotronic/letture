@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DB_NAME, migrate } from '@/db/schema';
 import { AppProvider, useApp } from '@/state/app';
+import { DialogHost } from '@/ui/dialog';
 import { FONT_MAP } from '@/ui/fonts';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -46,6 +47,7 @@ function Navigator() {
           <Stack.Screen name="favorite" />
         </Stack.Protected>
       </Stack>
+      <DialogHost />
     </>
   );
 }
