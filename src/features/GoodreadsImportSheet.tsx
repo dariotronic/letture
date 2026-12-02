@@ -9,7 +9,7 @@ import { Body, Button, Label, Row, Small } from '@/ui/kit';
 
 import { Sheet } from './shelf';
 
-export type GoodreadsSplit = { books: ImportedBook[]; manga: ImportedBook[] };
+export type GoodreadsSplit = { books: ImportedBook[]; manga: ImportedBook[]; comics: ImportedBook[] };
 
 const BATCH = 10;
 
@@ -28,7 +28,7 @@ export function GoodreadsImportSheet({
   onClose: () => void;
   onImport: (split: GoodreadsSplit, onProgress: (done: number, total: number) => void) => Promise<void>;
 }) {
-  const { t, theme } = useApp();
+  const { t, theme, sections } = useApp();
   const { colors } = theme;
   // Titoli da controllare su AniList, una volta per serie.
   const toCheck = useMemo(() => {
@@ -73,21 +73,29 @@ export function GoodreadsImportSheet({
   const checking = !ani.failed && ani.done < toCheck.length;
   const [checked, setChecked] = useState(() => new Set(candidates.filter((r) => r.manga === 'yes').map((r) => r.goodreadsId)));
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  // Fumetti riconosciuti dall'editore o dagli scaffali: già spuntati, se la sezione è accesa.
+  const comicCandidates = rows.filter((r) => r.comic && r.manga === 'no' && !ani.found.has(r.goodreadsId));
+  const [comicChecked, setComicChecked] = useState(() => new Set(sections.comics ? rows.filter((r) => r.comic && r.manga === 'no').map((r) => r.goodreadsId) : []));
 
   const manga = rows.filter((r) => checked.has(r.goodreadsId));
-  const books = rows.filter((r) => !checked.has(r.goodreadsId));
+  const comics = rows.filter((r) => !checked.has(r.goodreadsId) && comicChecked.has(r.goodreadsId));
+  const books = rows.filter((r) => !checked.has(r.goodreadsId) && !comicChecked.has(r.goodreadsId));
 
-  const toggle = (id: string) =>
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const flip = (prev: Set<string>, id: string) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  };
+  const toggle = (id: string) => setChecked((prev) => flip(prev, id));
+  const toggleComic = (id: string) => setComicChecked((prev) => flip(prev, id));
 
   return (
     <Sheet visible onClose={progress ? () => undefined : onClose} title={t('import.grTitle')}>
-      <Body>{t('import.grSummary', { books: books.length, manga: manga.length })}</Body>
+      <Body>
+        {t('import.grSummary', { books: books.length, manga: manga.length })}
+        {comics.length ? ` ${t('import.grComicsCount', { n: comics.length })}` : ''}
+      </Body>
       {candidates.length ? (
         <>
           <Label>{t('import.grMangaFound')}</Label>
@@ -143,6 +151,24 @@ export function GoodreadsImportSheet({
           </View>
         </>
       ) : null}
+      {comicCandidates.length ? (
+        <>
+          <Label>{t('import.grComicsFound')}</Label>
+          <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border }}>
+            {comicCandidates.map((r, i) => (
+              <CheckRow
+                key={r.goodreadsId}
+                on={comicChecked.has(r.goodreadsId) && !checked.has(r.goodreadsId)}
+                first={i === 0}
+                disabled={!!progress}
+                onPress={() => toggleComic(r.goodreadsId)}
+                title={r.title}
+                subtitle={[r.authors[0], r.publisher].filter(Boolean).join(' · ')}
+              />
+            ))}
+          </View>
+        </>
+      ) : null}
       {checking && !progress ? (
         <Row gap={10}>
           <ActivityIndicator color={colors.primary} size="small" />
@@ -161,7 +187,7 @@ export function GoodreadsImportSheet({
           onPress={async () => {
             setProgress({ done: 0, total: 0 });
             try {
-              await onImport({ books, manga }, (done, total) => setProgress({ done, total }));
+              await onImport({ books, manga, comics }, (done, total) => setProgress({ done, total }));
             } finally {
               setProgress(null);
             }
@@ -169,5 +195,36 @@ export function GoodreadsImportSheet({
         />
       )}
     </Sheet>
+  );
+}
+
+function CheckRow({ on, first, disabled, onPress, title, subtitle }: { on: boolean; first: boolean; disabled: boolean; onPress: () => void; title: string; subtitle: string }) {
+  const { theme } = useApp();
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      disabled={disabled}
+      onPress={onPress}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 14, paddingVertical: 8, borderTopWidth: first ? 0 : 1, borderTopColor: colors.border }}>
+      <View
+        style={{
+          width: 24,
+          height: 24,
+          borderRadius: 6,
+          borderWidth: 1.5,
+          borderColor: on ? colors.primary : colors.border,
+          backgroundColor: on ? colors.primary : 'transparent',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}>
+        {on ? <Icon name="check" color={colors.onPrimary} size={16} strokeWidth={2.4} /> : null}
+      </View>
+      <View style={{ flex: 1 }}>
+        <Body numberOfLines={2}>{title}</Body>
+        {subtitle ? <Small numberOfLines={1}>{subtitle}</Small> : null}
+      </View>
+    </Pressable>
   );
 }

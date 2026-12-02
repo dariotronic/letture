@@ -4,6 +4,7 @@ export type IconName =
   | 'home'
   | 'book'
   | 'manga'
+  | 'comic'
   | 'user'
   | 'search'
   | 'scan'
@@ -42,6 +43,13 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.8 }: Props) {
               <Path {...p} d={`M${x} 8.5h4.2`} />
             </G>
           ))}
+        </>
+      )}
+      {name === 'comic' && (
+        <>
+          {/* Nuvoletta da fumetto. */}
+          <Path {...p} d="M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+          <Path {...p} d="M8 9h8M8 12.5h5" />
         </>
       )}
       {name === 'user' && (

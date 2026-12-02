@@ -17,6 +17,9 @@ import { checkLatestRelease } from '@/updates/updater';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type Favorite = { type: 'book' | 'manga'; title: string; author: string | null; cover: string | null };
 export type StoredPalette = Seed & { swatches: string[] };
+/** Sezioni visibili: spegnerne una la toglie dalla barra in basso, i dati restano. */
+export type Sections = { books: boolean; comics: boolean; manga: boolean };
+export const ALL_SECTIONS: Sections = { books: true, comics: true, manga: true };
 
 type Settings = {
   ready: boolean;
@@ -28,6 +31,7 @@ type Settings = {
   favorite: Favorite | null;
   /** Foto profilo (file locale) o null per l'iniziale del nome. */
   avatar: string | null;
+  sections: Sections;
   updateState: UpdateState;
 };
 
@@ -56,7 +60,7 @@ type Ctx = Settings & {
 
 const AppCtx = createContext<Ctx | null>(null);
 
-const KEYS: (keyof Omit<Settings, 'ready'>)[] = ['onboarded', 'name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar', 'updateState'];
+const KEYS: (keyof Omit<Settings, 'ready'>)[] = ['onboarded', 'name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar', 'sections', 'updateState'];
 
 function deviceLang(): Lang {
   return getLocales()[0]?.languageCode === 'it' ? 'it' : 'en';
@@ -74,6 +78,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     palette: null,
     favorite: null,
     avatar: null,
+    sections: ALL_SECTIONS,
     updateState: EMPTY_UPDATE_STATE,
   });
   const [dataVersion, setDataVersion] = useState(0);
@@ -94,6 +99,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateRef.current = { ...EMPTY_UPDATE_STATE, ...((loaded.updateState as UpdateState | undefined) ?? {}) };
       loaded.updateState = updateRef.current;
       if (loaded.lang) langRef.current = loaded.lang as Lang;
+      loaded.sections = { ...ALL_SECTIONS, ...((loaded.sections as Partial<Sections> | undefined) ?? {}) };
       setS((prev) => ({ ...prev, ...loaded, ready: true }));
       // Copertine e foto non più usate (anche quelle tenute per poter annullare un'eliminazione).
       cleanupCustomCovers(db).catch(() => undefined);

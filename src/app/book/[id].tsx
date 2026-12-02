@@ -15,14 +15,15 @@ import { useApp, useData } from '@/state/app';
 import { BookRating } from '@/ui/BookRating';
 import { F } from '@/ui/fonts';
 import { Icon } from '@/ui/Icon';
-import { Body, Button, Chip, Chips, Cover, Field, H2, IconButton, Label, Progress, Row, Serif, Small } from '@/ui/kit';
+import { Body, Button, Chip, Chips, Cover, Field, H2, IconButton, Label, Row, Serif, Small } from '@/ui/kit';
+import { Slider } from '@/ui/Slider';
 
 const STATUSES: BookStatus[] = ['reading', 'to_read', 'read', 'abandoned'];
 
 export default function BookDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookId = Number(id);
-  const { t, theme, db, act, lang } = useApp();
+  const { t, theme, db, act, lang, sections } = useApp();
   const { colors } = theme;
   const { data: book } = useData((d) => getBook(d, bookId), [bookId]);
   const [tab, setTab] = useState<'notes' | 'plot'>('notes');
@@ -30,7 +31,9 @@ export default function BookDetail() {
   const [page, setPage] = useState<string | null>(null);
   const [coverSheet, setCoverSheet] = useState(false);
   const [metaSheet, setMetaSheet] = useState(false);
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState<'manga' | 'comic' | null>(null);
+  // Posizione dello slider mentre lo si trascina (0–1): la pagina stimata compare nel campo.
+  const [drag, setDrag] = useState<number | null>(null);
   // Il libro non c'è più (eliminato, spostato o aggiunta annullata): si torna indietro.
   useEffect(() => {
     if (book === null && router.canGoBack()) router.back();
@@ -40,6 +43,8 @@ export default function BookDetail() {
   const save = (patch: Parameters<typeof updateBook>[2], message: string) => act(message, () => updateBook(db, book.id, patch));
   const num = (v: number) => (lang === 'it' ? String(v).replace('.', ',') : String(v));
   const pct = book.pages && book.current_page ? book.current_page / book.pages : 0;
+  const shown = drag ?? pct;
+  const dragPage = drag !== null && book.pages ? Math.round(drag * book.pages) : null;
   const meta = [
     [String(book.original_year ?? book.year ?? '—'), t('common.year')],
     [String(book.pages ?? '—'), t('common.pages')],
@@ -133,7 +138,7 @@ export default function BookDetail() {
             <View style={{ gap: 8 }}>
               <Row style={{ justifyContent: 'space-between' }}>
                 <Label>{t('book.currentPage')}</Label>
-                <Small>{Math.round(pct * 100)}%</Small>
+                <Small>{Math.round(shown * 100)}%</Small>
               </Row>
               <Row gap={10}>
                 <IconButton
@@ -147,7 +152,7 @@ export default function BookDetail() {
                 <TextInput
                   accessibilityLabel={t('book.currentPage')}
                   keyboardType="number-pad"
-                  value={page ?? String(book.current_page ?? 0)}
+                  value={dragPage !== null ? String(dragPage) : (page ?? String(book.current_page ?? 0))}
                   onChangeText={setPage}
                   onEndEditing={() => {
                     const n = parseInt(page ?? '', 10);
@@ -179,8 +184,18 @@ export default function BookDetail() {
                   }}
                 />
               </Row>
-              <Progress value={pct} />
-              <Small>{t('book.progress', { page: book.current_page ?? 0, total: book.pages })}</Small>
+              <Slider
+                value={shown}
+                accessibilityLabel={t('book.pagesSlider')}
+                step={Math.min(1, 10 / book.pages)}
+                onChange={setDrag}
+                onRelease={(v) => {
+                  setDrag(null);
+                  const p = Math.round(v * (book.pages ?? 0));
+                  if (p !== (book.current_page ?? 0)) save({ current_page: p }, t('toast.page', { n: p }));
+                }}
+              />
+              <Small>{t('book.progress', { page: dragPage ?? book.current_page ?? 0, total: book.pages })}</Small>
             </View>
           ) : null}
 
@@ -219,22 +234,26 @@ export default function BookDetail() {
           )}
 
           <Button kind="secondary" title={t('lists.addTo')} onPress={() => setLists(true)} />
-          <Button
-            kind="ghost"
-            small
-            icon="manga"
-            title={t('book.moveToManga')}
-            loading={moving}
-            onPress={async () => {
-              setMoving(true);
-              try {
-                const mangaId = await act(t('toast.movedToManga'), () => moveBookToManga(db, book));
-                router.replace(`/manga/${mangaId}`);
-              } catch {
-                setMoving(false);
-              }
-            }}
-          />
+          {(['manga', 'comic'] as const).filter((k) => sections[k === 'manga' ? 'manga' : 'comics']).map((kind) => (
+            <Button
+              key={kind}
+              kind="ghost"
+              small
+              icon={kind === 'manga' ? 'manga' : 'comic'}
+              title={t(kind === 'manga' ? 'book.moveToManga' : 'comics.moveToComics')}
+              loading={moving === kind}
+              disabled={!!moving}
+              onPress={async () => {
+                setMoving(kind);
+                try {
+                  const seriesId = await act(t(kind === 'manga' ? 'toast.movedToManga' : 'toast.movedToComics'), () => moveBookToManga(db, book, kind, lang));
+                  router.replace(`/manga/${seriesId}`);
+                } catch {
+                  setMoving(null);
+                }
+              }}
+            />
+          ))}
           {book.contributors.length ? <Small>{book.contributors.join(', ')}</Small> : null}
           {book.isbn13 || book.isbn ? (
             <Row gap={6}>

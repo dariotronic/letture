@@ -32,6 +32,12 @@ describe('splitVolume', () => {
     ['Monster #3', 'Monster', 3],
     ['Pluto (Vol. 8)', 'Pluto', 8],
     ['I diari della speziale. Con Diario (Vol. 1)', 'I diari della speziale. Con Diario', 1],
+    ['The Boys Deluxe 1 (di 6)', 'The Boys Deluxe', 1],
+    ['Corto Maltese - 4. Tango', 'Corto Maltese', 4],
+    ['The Boys volume 1: Le regole del gioco (Collection)', 'The Boys', 1],
+    ['Watchmen (1986-) #1', 'Watchmen', 1],
+    ['Batman/Dylan Dog (2024) #2', 'Batman/Dylan Dog', 2],
+    ['Catch-22', 'Catch-22', null],
     ['Dune', 'Dune', null],
     ['Fahrenheit 451', 'Fahrenheit 451', null],
   ])('%s', (title, series, volume) => {

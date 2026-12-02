@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Linking, Pressable, Switch, Text, View } from 'react-native';
 
 import { getSetting } from '@/db/repo';
 import { importBooks, importManga, pickBackup, pickGoodreads, pickMal, restoreBackup, saveBackup } from '@/features/dataTransfer';
@@ -21,7 +21,7 @@ import { Button, Field, H1, Label, Row, Screen, Segmented, Small } from '@/ui/ki
 
 export default function Profile() {
   const app = useApp();
-  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, act, runEnrichment, runCoverSearch, checkForUpdate, updateState, avatar } = app;
+  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, act, runEnrichment, runCoverSearch, checkForUpdate, updateState, avatar, sections } = app;
   const { colors } = theme;
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(name);
@@ -99,7 +99,7 @@ export default function Profile() {
           await restoreBackup(db, b);
           // Ricarica le impostazioni salvate nel backup (nome, colori, lingua…).
           const patch: Record<string, unknown> = {};
-          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar'] as const) patch[k] = await getSetting(db, k, app[k]);
+          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite', 'avatar', 'sections'] as const) patch[k] = await getSetting(db, k, app[k]);
           await update({ ...patch, onboarded: true });
           bump();
           showToast(t('backup.restored'));
@@ -172,6 +172,38 @@ export default function Profile() {
         />
       </View>
 
+      <View style={{ gap: 8 }}>
+        <Label>{t('settings.sections')}</Label>
+        <View style={{ backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border }}>
+          {(
+            [
+              ['books', 'book', t('tab.books')],
+              ['comics', 'comic', t('tab.comics')],
+              ['manga', 'manga', t('tab.manga')],
+            ] as const
+          ).map(([key, icon, label], i) => {
+            const on = sections[key];
+            // Almeno una sezione resta accesa.
+            const last = on && Object.values(sections).filter(Boolean).length === 1;
+            return (
+              <Row key={key} gap={12} style={{ minHeight: 54, paddingHorizontal: 16, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+                <Icon name={icon} size={20} color={on ? colors.primary : colors.muted} />
+                <Text style={{ flex: 1, fontFamily: F.medium, fontSize: 14, color: colors.text }}>{label}</Text>
+                <Switch
+                  accessibilityLabel={label}
+                  value={on}
+                  disabled={last}
+                  onValueChange={(v) => update({ sections: { ...sections, [key]: v } })}
+                  trackColor={{ false: colors.border, true: colors.primary }}
+                  thumbColor={theme.dark ? colors.text : '#FFFFFF'}
+                />
+              </Row>
+            );
+          })}
+        </View>
+        <Small>{t('settings.sectionsHint')}</Small>
+      </View>
+
       <View style={{ backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border }}>
         {rows.map((r, i) => (
           <Pressable
@@ -223,18 +255,26 @@ export default function Profile() {
           }
         />
       </Row>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityHint="github.com/dariotronic"
+        onPress={() => Linking.openURL('https://github.com/dariotronic').catch(() => undefined)}
+        style={{ alignSelf: 'center', paddingVertical: 8 }}>
+        <Small style={{ textAlign: 'center' }}>{t('settings.madeWith')}</Small>
+      </Pressable>
       {grRows ? (
         <GoodreadsImportSheet
           rows={grRows}
           onClose={() => setGrRows(null)}
-          onImport={async ({ books, manga }, onProgress) => {
+          onImport={async ({ books, manga, comics }, onProgress) => {
             try {
               await act(
-                ({ r, m }) =>
+                ({ r, m, c }) =>
                   [
                     t('import.previewBooks', { n: r.added, skip: r.skipped }),
                     m ? t('import.grMangaDone', { added: m.added, merged: m.merged }) : null,
-                    m?.moved ? t('import.grMoved', { n: m.moved }) : null,
+                    c ? t('import.grComicsDone', { added: c.added, merged: c.merged }) : null,
+                    (m?.moved ?? 0) + (c?.moved ?? 0) ? t('import.grMoved', { n: (m?.moved ?? 0) + (c?.moved ?? 0) }) : null,
                     t('import.done'),
                   ]
                     .filter(Boolean)
@@ -242,7 +282,8 @@ export default function Profile() {
                 async () => {
                   const r = await importBooks(db, books);
                   const m = manga.length ? await importGoodreadsManga(db, manga, onProgress) : null;
-                  return { r, m };
+                  const c = comics.length ? await importGoodreadsManga(db, comics, onProgress, 'comic', lang) : null;
+                  return { r, m, c };
                 },
               );
               setGrRows(null);

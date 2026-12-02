@@ -121,9 +121,22 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
 }
 
 /** Scelta delle liste in cui mettere un titolo. */
-export function AddToListSheet({ visible, onClose, type, id }: { visible: boolean; onClose: () => void; type: ItemType; id: number }) {
+export function AddToListSheet({
+  visible,
+  onClose,
+  type,
+  id,
+  listKind,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  type: ItemType;
+  id: number;
+  /** Per le serie: liste dei manga o dei fumetti. */
+  listKind?: List['kind'];
+}) {
   const { t, theme, db, act } = useApp();
-  const kind = type === 'book' ? 'books' : 'manga';
+  const kind = listKind ?? (type === 'book' ? 'books' : 'manga');
   const { data, reload } = useData(async (d) => ({ lists: await listLists(d, kind), inside: await listIdsContaining(d, type, id) }), [kind, type, id, visible]);
   const [creating, setCreating] = useState(false);
   return (

@@ -1,7 +1,8 @@
 import type { NewBook } from '@/db/repo';
+import type { Lang } from '@/i18n/strings';
 
 import { getJson, rateLimited } from './http';
-import { authorMatches, titleMatches } from './match';
+import { authorMatches, mainTitle, norm, titleMatches } from './match';
 
 export type BookResult = NewBook & { key: string };
 
@@ -92,21 +93,12 @@ export async function searchGoogleBooks(q: string, lang?: string): Promise<BookR
   return (r.items ?? []).map(fromGoogle).filter((b) => b.title);
 }
 
-export async function searchOpenLibrary(q: string): Promise<BookResult[]> {
+export async function searchOpenLibrary(q: string, lang?: Lang): Promise<BookResult[]> {
   const fields = 'key,title,author_name,first_publish_year,isbn,cover_i,number_of_pages_median,publisher,language';
   const r = await getJson<{ docs: OLDoc[] }>(
-    `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=20`,
+    `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=20${lang === 'it' ? '&lang=it' : ''}`,
   );
   return r.docs.map(fromOpenLibrary);
-}
-
-/** Cerca su Google Books e, se trova poco, completa con Open Library. */
-export async function searchBooks(q: string): Promise<BookResult[]> {
-  const g = await searchGoogleBooks(q).catch(() => [] as BookResult[]);
-  if (g.length >= 8) return g;
-  const ol = await searchOpenLibrary(q).catch(() => [] as BookResult[]);
-  const seen = new Set(g.map((b) => b.isbn13).filter(Boolean));
-  return [...g, ...ol.filter((b) => !b.isbn13 || !seen.has(b.isbn13))];
 }
 
 async function exists(url: string): Promise<boolean> {
@@ -118,16 +110,157 @@ async function exists(url: string): Promise<boolean> {
   }
 }
 
-type AppleBook = { trackName?: string; artistName?: string; artworkUrl100?: string; trackId?: number };
+export type AppleBook = {
+  trackName?: string;
+  artistName?: string;
+  artworkUrl100?: string;
+  trackId?: number;
+  description?: string;
+  releaseDate?: string;
+  genreIds?: string[];
+};
 
-const apple = rateLimited(3100); // Apple tollera circa 20 richieste al minuto
+const apple = rateLimited(3100); // Apple tollera circa 20 richieste al minuto: questa coda è per i lavori lunghi
+const appleNow = rateLimited(1000); // e questa per le ricerche dell'utente, che non devono aspettare quei lavori
 
 /** Copertina in alta risoluzione: l'URL di Apple accetta qualsiasi dimensione. */
-const bigArtwork = (u: string) => u.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+export const bigArtwork = (u: string) => u.replace(/\/\d+x\d+bb\./, '/600x600bb.');
 
-async function appleSearch(url: string): Promise<AppleBook[]> {
-  const r = await apple(() => getJson<{ results?: AppleBook[] }>(url));
+async function appleSearch(url: string, interactive = false): Promise<AppleBook[]> {
+  const r = await (interactive ? appleNow : apple)(() => getJson<{ results?: AppleBook[] }>(url));
   return r.results ?? [];
+}
+
+/** Genere Apple Books "Fumetti e graphic novel" (manga compresi). */
+export const APPLE_COMICS = '9026';
+export const isAppleComic = (r: AppleBook) => !!r.genreIds?.includes(APPLE_COMICS);
+
+/** Ricerca libera su Apple Books, nel negozio della lingua dell'app. */
+export function appleEbooks(q: string, lang: Lang, limit = 25): Promise<AppleBook[]> {
+  return appleSearch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&limit=${limit}&country=${lang === 'it' ? 'it' : 'us'}`, true);
+}
+
+export const plainText = (html: string | undefined | null) =>
+  html
+    ? html
+        .replace(/<br\s*\/?>|<\/p>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&rsquo;/g, "'")
+        .replace(/\n{3,}/g, '\n\n')
+        .trim() || null
+    : null;
+
+/** "Garth Ennis & Darick Robertson" → ["Garth Ennis", "Darick Robertson"]. */
+export const splitAuthors = (s: string | undefined) =>
+  (s ?? '')
+    .split(/\s*&\s*|,\s*/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+function fromApple(r: AppleBook): BookResult {
+  const year = parseInt((r.releaseDate ?? '').slice(0, 4), 10);
+  return {
+    key: `ap:${r.trackId}`,
+    title: r.trackName ?? '',
+    series: null,
+    authors: splitAuthors(r.artistName),
+    year: Number.isFinite(year) ? year : null,
+    description: plainText(r.description),
+    cover_url: r.artworkUrl100 ? bigArtwork(r.artworkUrl100) : null,
+    source: 'apple',
+    source_id: String(r.trackId ?? ''),
+  };
+}
+
+/** Quanto un titolo corrisponde alla ricerca: uguale, inizia così, contiene tutte le parole. */
+export function titleScore(q: string, title: string): number {
+  const a = mainTitle(q);
+  const b = mainTitle(title);
+  if (!a || !b) return 0;
+  if (a === b) return 100;
+  if (b.startsWith(`${a} `)) return 70 - Math.min(25, (b.length - a.length) / 2);
+  const words = a.split(' ');
+  if (words.every((w) => ` ${b} `.includes(` ${w} `))) return 45 - Math.min(20, (b.length - a.length) / 3);
+  return 0;
+}
+
+const dedupKey = (b: BookResult) => `${mainTitle(b.title)}|${norm(b.authors?.[0] ?? '').split(' ').pop() ?? ''}`;
+
+/**
+ * Unisce i risultati di Open Library e Apple Books e li ordina con lo stesso criterio, così
+ * l'ordine non dipende da quale fonte risponde: corrispondenza del titolo, autore nominato nella
+ * ricerca, posizione nella fonte, presenza in entrambe le fonti, lingua e copertina.
+ */
+export function mergeBookResults(q: string, ol: BookResult[], ap: BookResult[], lang: Lang): BookResult[] {
+  const nq = ` ${norm(q)} `;
+  const merged = new Map<string, { b: BookResult; rank: number; both: boolean }>();
+  const add = (list: BookResult[]) =>
+    list.forEach((b, i) => {
+      if (!b.title) return;
+      const k = dedupKey(b);
+      const prev = merged.get(k);
+      if (!prev) {
+        merged.set(k, { b, rank: i, both: false });
+        return;
+      }
+      // Open Library ha ISBN, pagine ed editore; Apple la copertina dell'edizione e la trama.
+      prev.b = { ...prev.b, cover_url: prev.b.cover_url ?? b.cover_url, description: prev.b.description ?? b.description };
+      prev.rank = Math.min(prev.rank, i);
+      prev.both = true;
+    });
+  add(ol);
+  add(ap);
+  const score = ({ b, rank, both }: { b: BookResult; rank: number; both: boolean }) => {
+    // "eco nome della rosa": il cognome dell'autore conta a parte, il resto si confronta col titolo.
+    const surnames = (b.authors ?? []).map((a) => norm(a).split(' ').pop() ?? '').filter((s) => s.length > 2);
+    const named = surnames.filter((s) => nq.includes(` ${s} `));
+    const titlePart = named.reduce((acc, s) => acc.replace(` ${s} `, ' '), nq).trim();
+    // Su Apple si cerca nel negozio italiano: i risultati sono edizioni italiane.
+    const italian = lang === 'it' && (b.language === 'ita' || b.source === 'apple');
+    return (
+      Math.max(titleScore(q, b.title), named.length && titlePart ? titleScore(titlePart, b.title) : 0) +
+      (named.length ? 30 : 0) +
+      Math.max(0, 20 - rank * 1.5) +
+      (both ? 10 : 0) +
+      (italian ? 6 : 0) +
+      (b.cover_url ? 10 : 0) -
+      (b.authors?.length ? 0 : 15) -
+      // Riassunti e guide allo studio non sono il libro cercato.
+      (/analisi del libro|riassunto|summary|study guide|guida alla lettura/i.test(b.title) ? 30 : 0)
+    );
+  };
+  return [...merged.values()]
+    .map((e) => ({ b: e.b, s: score(e) }))
+    .sort((x, y) => y.s - x.s)
+    .map((x) => x.b);
+}
+
+/**
+ * Ricerca dei libri: Open Library (aperto, senza chiave) e Apple Books (senza chiave) insieme.
+ * Entrambi hanno limiti per singolo telefono e non una quota giornaliera condivisa, quindi
+ * i risultati restano costanti. I fumetti restano fuori: hanno la loro sezione.
+ * Per un ISBN si prova anche Google Books, per i codici che le altre due fonti non conoscono.
+ */
+export async function searchBooks(q: string, lang: Lang = 'it'): Promise<BookResult[]> {
+  if (isIsbn(q)) {
+    const isbn = q.replace(/[-\s]/g, '');
+    const [ol, ap] = await Promise.all([
+      searchOpenLibrary(`isbn:${isbn}`).catch(() => [] as BookResult[]),
+      appleSearch(`https://itunes.apple.com/lookup?isbn=${isbn}&country=${lang === 'it' ? 'it' : 'us'}`, true).catch(() => [] as AppleBook[]),
+    ]);
+    const found = mergeBookResults(q, ol, ap.map(fromApple), lang).map((b) => ({ ...b, isbn13: b.isbn13 ?? (isbn.length === 13 ? isbn : null) }));
+    if (found.length) return found;
+    return searchGoogleBooks(isbn).catch(() => []);
+  }
+  const [ol, ap] = await Promise.all([
+    searchOpenLibrary(q, lang).catch(() => null),
+    appleEbooks(q, lang).catch(() => null),
+  ]);
+  if (!ol && !ap) throw new Error('offline');
+  return mergeBookResults(q, ol ?? [], (ap ?? []).filter((r) => !isAppleComic(r)).map(fromApple), lang);
 }
 
 /** Copertina da Apple Books: prima per ISBN, poi per titolo e autore. Nessuna chiave richiesta. */

@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { comicCoverOptions } from '@/api/comics';
 import { mangaCoverOptions } from '@/api/manga';
 import { deleteItem, getManga, getVolumes, setReadUpTo, setVolume, setVolumeTotal, updateManga } from '@/db/repo';
-import type { MangaStatus } from '@/db/types';
-import { moveMangaToBooks } from '@/features/convert';
+import { listKindOf, type MangaStatus } from '@/db/types';
+import { moveMangaToBooks, setSeriesKind } from '@/features/convert';
 import { CoverSheet } from '@/features/CoverSheet';
 import { NotesSection } from '@/features/notes';
 import { AddToListSheet, confirm } from '@/features/shelf';
@@ -22,7 +23,7 @@ const STATUSES: MangaStatus[] = ['reading', 'paused', 'completed', 'planned', 'd
 export default function MangaDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const mangaId = Number(id);
-  const { t, theme, db, act, lang } = useApp();
+  const { t, theme, db, act, lang, sections } = useApp();
   const { colors } = theme;
   const { width } = useWindowDimensions();
   const { data } = useData(async (d) => ({ manga: await getManga(d, mangaId), volumes: await getVolumes(d, mangaId) }), [mangaId]);
@@ -31,6 +32,7 @@ export default function MangaDetail() {
   const [lists, setLists] = useState(false);
   const [coverSheet, setCoverSheet] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const m = data?.manga;
   // Il manga non c'è più (eliminato, spostato o aggiunta annullata): si torna indietro.
   const gone = data !== undefined && data.manga === null;
@@ -39,6 +41,7 @@ export default function MangaDetail() {
   }, [gone]);
   if (!m || !data) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
+  const comic = m.kind === 'comic';
   const vols = new Map(data.volumes.map((v) => [v.number, v]));
   // Totale: quello della serie o il volume più alto segnato. "+" e "−" lo cambiano davvero.
   const count = Math.max(m.total_volumes, ...data.volumes.map((v) => v.number), 0);
@@ -77,7 +80,7 @@ export default function MangaDetail() {
             name="trash"
             label={t('common.delete')}
             onPress={async () => {
-              if (await confirm(t('manga.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
+              if (await confirm(t(comic ? 'comics.deleteConfirm' : 'manga.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
                 await act(t('toast.deleted', { title: m.title }), () => deleteItem(db, 'manga', m.id));
                 router.back();
               }
@@ -113,7 +116,7 @@ export default function MangaDetail() {
             <Serif italic style={{ fontSize: 15, color: colors.muted }}>
               {m.authors.join(', ')}
             </Serif>
-            <Small>{[years, pub, m.magazine].filter(Boolean).join(' · ')}</Small>
+            <Small>{[years, pub, m.magazine ?? m.publisher].filter(Boolean).join(' · ')}</Small>
             <Row gap={6} style={{ flexWrap: 'wrap' }}>
               {[m.demographic, ...m.genres.slice(0, 2)].filter(Boolean).map((g) => (
                 <Text
@@ -243,36 +246,55 @@ export default function MangaDetail() {
         {tab === 'notes' ? <NotesSection type="manga" id={m.id} /> : <Body>{m.synopsis ?? '—'}</Body>}
 
         <Button kind="secondary" title={t('lists.addTo')} onPress={() => setLists(true)} />
-        <Button
-          kind="ghost"
-          small
-          icon="book"
-          title={t('manga.moveToBooks')}
-          loading={moving}
-          onPress={async () => {
-            // Un libro non ha volumi: se ne sono segnati più d'uno, lo dice prima.
-            if (
-              data.volumes.length > 1 &&
-              !(await confirm(t('manga.moveToBooksConfirm', { n: data.volumes.length }), t('manga.moveToBooks'), t('common.cancel'), { danger: false }))
-            )
-              return;
-            setMoving(true);
-            try {
-              const bookId = await act(t('toast.movedToBooks'), () => moveMangaToBooks(db, m));
-              router.replace(`/book/${bookId}`);
-            } catch {
-              setMoving(false);
-            }
-          }}
-        />
+        {sections.books ? (
+          <Button
+            kind="ghost"
+            small
+            icon="book"
+            title={t('manga.moveToBooks')}
+            loading={moving}
+            onPress={async () => {
+              // Un libro non ha volumi: se ne sono segnati più d'uno, lo dice prima.
+              if (
+                data.volumes.length > 1 &&
+                !(await confirm(t('manga.moveToBooksConfirm', { n: data.volumes.length }), t('manga.moveToBooks'), t('common.cancel'), { danger: false }))
+              )
+                return;
+              setMoving(true);
+              try {
+                const bookId = await act(t('toast.movedToBooks'), () => moveMangaToBooks(db, m));
+                router.replace(`/book/${bookId}`);
+              } catch {
+                setMoving(false);
+              }
+            }}
+          />
+        ) : null}
+        {sections[comic ? 'manga' : 'comics'] ? (
+          <Button
+            kind="ghost"
+            small
+            icon={comic ? 'manga' : 'comic'}
+            title={t(comic ? 'comics.moveToManga' : 'comics.moveToComics')}
+            loading={switching}
+            onPress={async () => {
+              setSwitching(true);
+              try {
+                await act(t(comic ? 'toast.movedToManga' : 'toast.movedToComics'), () => setSeriesKind(db, m.id, comic ? 'manga' : 'comic'));
+              } finally {
+                setSwitching(false);
+              }
+            }}
+          />
+        ) : null}
       </ScrollView>
-      <AddToListSheet visible={lists} onClose={() => setLists(false)} type="manga" id={m.id} />
+      <AddToListSheet visible={lists} onClose={() => setLists(false)} type="manga" listKind={listKindOf(m.kind)} id={m.id} />
       <CoverSheet
         visible={coverSheet}
         onClose={() => setCoverSheet(false)}
         current={m.cover_url}
         fileKey={`manga-${m.id}`}
-        loadOptions={() => mangaCoverOptions(m)}
+        loadOptions={() => (comic ? comicCoverOptions(m) : mangaCoverOptions(m))}
         onSet={(url) => act(url ? t('toast.cover') : t('toast.coverRemoved'), () => updateManga(db, m.id, { cover_url: url }))}
       />
     </SafeAreaView>
