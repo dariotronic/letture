@@ -27,13 +27,14 @@ export default function MangaDetail() {
   const [tab, setTab] = useState<'notes' | 'plot'>('notes');
   const [lists, setLists] = useState(false);
   const [itOpen, setItOpen] = useState(false);
-  const [extra, setExtra] = useState(0);
+  // Volumi mostrati in più con il "+": è un minimo, non si somma ai volumi già segnati.
+  const [shown, setShown] = useState(0);
   const m = data?.manga;
   if (!m || !data) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
 
   const vols = new Map(data.volumes.map((v) => [v.number, v]));
   const maxKnown = Math.max(m.total_volumes, m.it_volumes ?? 0, ...data.volumes.map((v) => v.number), 0);
-  const count = maxKnown + extra;
+  const count = Math.max(maxKnown, shown);
   const readCount = data.volumes.filter((v) => v.read).length;
   const ownedCount = data.volumes.filter((v) => v.owned).length;
   const cols = 8;
@@ -179,7 +180,7 @@ export default function MangaDetail() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('manga.addVolume')}
-              onPress={() => setExtra((x) => x + 1)}
+              onPress={() => setShown(count + 1)}
               style={{ width: tile, height: Math.round(tile * 1.25), borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontFamily: F.semi, fontSize: 16, color: colors.muted }}>+</Text>
             </Pressable>
