@@ -5,14 +5,15 @@
 //   feat!: / BREAKING CHANGE → major
 // Senza tag precedenti usa la versione di package.json.
 // Stampa "version=X.Y.Z" e "release=true|false" (formato GITHUB_OUTPUT).
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const sh = (cmd) => execSync(cmd, { encoding: 'utf8' }).trim();
+// Niente shell: gli argomenti passano a git così come sono.
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
 let lastTag = '';
 try {
-  lastTag = sh('git describe --tags --abbrev=0 --match "v[0-9]*"');
+  lastTag = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*');
 } catch {
   // nessun tag: prima release
 }
@@ -25,7 +26,7 @@ if (!lastTag) {
 }
 
 const SEP = '---8<---';
-const log = sh(`git log ${lastTag}..HEAD --format=%B${SEP}`);
+const log = git('log', `${lastTag}..HEAD`, `--format=%B${SEP}`);
 const commits = log.split(SEP).map((c) => c.trim()).filter(Boolean);
 
 let bump = 0; // 0 nessuna, 1 patch, 2 minor, 3 major
