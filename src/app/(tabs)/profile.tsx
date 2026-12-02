@@ -68,7 +68,6 @@ export default function Profile() {
           await act(
             (r) => `${t('import.previewManga', { n: r.added, skip: r.skipped })} ${t('import.done')}`,
             () => importManga(db, list),
-            { ms: 10000 },
           );
           runEnrichment();
         }),
@@ -78,7 +77,7 @@ export default function Profile() {
       label: t('profile.covers'),
       onPress: () =>
         run('covers', async () => {
-          await act((r) => (!r ? t('profile.busy') : r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r)), runCoverSearch, { ms: 8000 });
+          await act((r) => (!r ? t('profile.busy') : r.total === 0 ? t('profile.coversNone') : t('profile.coversDone', r)), runCoverSearch);
         }),
     },
     {
@@ -245,7 +244,6 @@ export default function Profile() {
                   const m = manga.length ? await importGoodreadsManga(db, manga, onProgress) : null;
                   return { r, m };
                 },
-                { ms: 10000 },
               );
               setGrRows(null);
               runEnrichment();

@@ -3,12 +3,12 @@ import { Animated, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useApp } from '@/state/app';
-import { ensureContrast } from '@/theme/color';
 
 import { F } from './fonts';
 
-/** Avviso breve in basso, con "Annulla" quando l'azione si può disfare. Ne resta visibile uno solo. */
-type Toast = { id: number; message: string; undo?: () => Promise<void> | void; ms: number };
+/** Avviso breve in basso (3 secondi), con "Annulla" quando l'azione si può disfare. Ne resta visibile uno solo. */
+const DURATION = 3000;
+type Toast = { id: number; message: string; undo?: () => Promise<void> | void };
 
 let current: Toast | null = null;
 let nextId = 1;
@@ -28,11 +28,10 @@ export function hideToast() {
   emit();
 }
 
-export function showToast(message: string, opts?: { undo?: () => Promise<void> | void; ms?: number }) {
+export function showToast(message: string, opts?: { undo?: () => Promise<void> | void }) {
   if (timer) clearTimeout(timer);
-  const ms = opts?.ms ?? (opts?.undo ? 6000 : 2800);
-  current = { id: nextId++, message, undo: opts?.undo, ms };
-  timer = setTimeout(hideToast, ms);
+  current = { id: nextId++, message, undo: opts?.undo };
+  timer = setTimeout(hideToast, DURATION);
   emit();
 }
 
@@ -55,9 +54,9 @@ export function ToastHost({ bottom = 92 }: { bottom?: number }) {
 
   if (!toast) return null;
   const { colors } = theme;
-  // Colori invertiti rispetto alla pagina, come gli snackbar: si stacca da qualsiasi sfondo.
-  const bg = colors.text;
-  const fg = colors.bg;
+  // Discreto: il colore delle superfici con un bordo, non un blocco scuro in contrasto.
+  const bg = colors.tint;
+  const fg = colors.text;
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: bottom + insets.bottom, alignItems: 'center', paddingHorizontal: 16 }}>
@@ -66,22 +65,24 @@ export function ToastHost({ bottom = 92 }: { bottom?: number }) {
         style={{
           opacity: anim,
           transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
-          alignSelf: 'stretch',
+          maxWidth: 380,
+          borderWidth: 1,
+          borderColor: colors.border,
           flexDirection: 'row',
           alignItems: 'center',
           gap: 12,
           backgroundColor: bg,
-          borderRadius: 14,
+          borderRadius: 16,
           paddingLeft: 16,
           paddingRight: toast.undo ? 6 : 16,
-          minHeight: 50,
-          elevation: 6,
+          minHeight: 42,
+          elevation: 2,
           shadowColor: '#000',
-          shadowOpacity: 0.25,
+          shadowOpacity: 0.1,
           shadowRadius: 10,
           shadowOffset: { width: 0, height: 4 },
         }}>
-        <Text style={{ flex: 1, fontFamily: F.medium, fontSize: 14, lineHeight: 19, color: fg, paddingVertical: 12 }}>{toast.message}</Text>
+        <Text style={{ flexShrink: 1, fontFamily: F.medium, fontSize: 13, lineHeight: 18, color: fg, paddingVertical: 10 }}>{toast.message}</Text>
         {toast.undo ? (
           <Pressable
             accessibilityRole="button"
@@ -92,7 +93,7 @@ export function ToastHost({ bottom = 92 }: { bottom?: number }) {
               await undo?.();
             }}
             style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: pressed ? 0.6 : 1 })}>
-            <Text style={{ fontFamily: F.bold, fontSize: 14, color: ensureContrast(colors.accent, bg, 4.5) }}>{t('toast.undo')}</Text>
+            <Text style={{ fontFamily: F.semi, fontSize: 13, color: colors.primary }}>{t('toast.undo')}</Text>
           </Pressable>
         ) : null}
       </Animated.View>
