@@ -18,6 +18,33 @@ describe('parseCsv', () => {
   });
 });
 
+describe('Goodreads: manga mescolati ai libri', () => {
+  const header = 'Book Id,Title,Author,Additional Authors,ISBN,ISBN13,My Rating,Publisher,Binding,Exclusive Shelf,Owned Copies';
+  const csv = [
+    header,
+    '1,"Vagabond, Vol. 3",Takehiko Inoue,,,,4,Planet Manga,Paperback,read,1',
+    '2,"Monster, Vol. 2",Naoki Urasawa,,,,0,VIZ Media LLC,Paperback,to-read,0',
+    '3,"Storia d\'Italia, Vol. 3",Autore Qualsiasi,,,,0,Einaudi,Paperback,to-read,0',
+    '4,Il nome della rosa,Umberto Eco,,,,5,Bompiani,Paperback,read,0',
+    '5,"Pluto (Pluto, #8)",Naoki Urasawa,,,,0,Edizioni BD - J-Pop,Paperback,read,0',
+  ].join('\n');
+  const rows = parseGoodreadsCsv(csv);
+
+  it('riconosce i manga dall’editore e segnala i volumi dubbi', () => {
+    expect(rows.map((r) => r.manga)).toEqual(['yes', 'yes', 'maybe', 'no', 'yes']);
+  });
+
+  it('separa serie e numero di volume', () => {
+    expect(rows.map((r) => [r.mangaSeries, r.volume])).toEqual([
+      ['Vagabond', 3],
+      ['Monster', 2],
+      ["Storia d'Italia", 3],
+      ['Il nome della rosa', null],
+      ['Pluto', 8],
+    ]);
+  });
+});
+
 describe('Goodreads', () => {
   const books = parseGoodreadsCsv(fixture('goodreads-sample.csv'));
 

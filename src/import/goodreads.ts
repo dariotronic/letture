@@ -1,3 +1,5 @@
+import { splitVolume } from '@/api/match';
+
 import { csvToObjects } from './csv';
 
 export type BookStatus = 'reading' | 'to_read' | 'read' | 'abandoned';
@@ -25,7 +27,25 @@ export type ImportedBook = {
   privateNotes: string | null;
   readCount: number;
   owned: boolean;
+  /**
+   * Goodreads mescola libri e manga. 'yes': editore di manga riconosciuto;
+   * 'maybe': titolo da volume di una serie ("…, Vol. 3") con un editore qualsiasi; 'no': libro.
+   */
+  manga: 'yes' | 'maybe' | 'no';
+  /** Serie e numero di volume, per i manga. */
+  mangaSeries: string;
+  volume: number | null;
 };
+
+/** Editori (ed etichette) che pubblicano soprattutto manga, in Italia e all'estero. */
+const MANGA_PUBLISHERS =
+  /j[\s-]?pop|star\s*comics|planet\s*manga|panini\s*(comics|manga)|dynit|\bgoen\b|rw\s*edizioni|flashbook|hikari|mangasenpai|toshokan|edizioni\s*star|viz\s*media|\bviz\b|kodansha|yen\s*press|seven\s*seas|dark\s*horse\s*manga|tokyopop|vertical\s*(comics|inc)|square\s*enix|shueisha|shogakukan|kadokawa|hakusensha|akita\s*shoten|futabasha|\bkana\b|ki-?oon|pika\s*[ée]dition|kurokawa|gl[ée]nat\s*manga|tonkam|carlsen\s*manga|egmont\s*manga|ivrea|denpa|ghost\s*ship|one\s*peace\s*books|udon\s*entertainment/i;
+
+/** Riconosce un manga da editore, formato e titolo. */
+export function mangaKind(publisher: string | null, binding: string | null, title: string): 'yes' | 'maybe' | 'no' {
+  if ((publisher && MANGA_PUBLISHERS.test(publisher)) || (binding && /tank[oō]bon/i.test(binding))) return 'yes';
+  return splitVolume(title).volume && /\b(vol(ume)?|n)\.?\s*\d/i.test(title) ? 'maybe' : 'no';
+}
 
 /** Goodreads esporta gli ISBN come ="9788834707364": toglie il wrapper. */
 export function cleanIsbn(v: string | undefined): string | null {
@@ -83,6 +103,11 @@ export function parseGoodreadsCsv(csv: string): ImportedBook[] {
         .map((s) => s.trim())
         .filter((s) => s && !SYSTEM_SHELVES.has(s) && s !== exclusive);
       const author = text(r['Author']);
+      const publisher = text(r['Publisher']);
+      const binding = text(r['Binding']);
+      // La serie di Goodreads ("Serie, #3") è più affidabile del titolo, se c'è.
+      const fromSeries = series?.match(/^(.*?),?\s*#\s*(\d+)/);
+      const fromTitle = splitVolume(title);
       return {
         goodreadsId: (r['Book Id'] ?? '').trim(),
         title,
@@ -92,8 +117,8 @@ export function parseGoodreadsCsv(csv: string): ImportedBook[] {
         isbn: cleanIsbn(r['ISBN']),
         isbn13: cleanIsbn(r['ISBN13']),
         rating: rating > 0 ? Math.min(10, rating * 2) : null,
-        publisher: text(r['Publisher']),
-        binding: text(r['Binding']),
+        publisher,
+        binding,
         pages: int(r['Number of Pages']),
         year: int(r['Year Published']),
         originalYear: int(r['Original Publication Year']),
@@ -105,6 +130,9 @@ export function parseGoodreadsCsv(csv: string): ImportedBook[] {
         privateNotes: text(r['Private Notes']),
         readCount: int(r['Read Count']) ?? 0,
         owned: (int(r['Owned Copies']) ?? 0) > 0,
+        manga: mangaKind(publisher, binding, title),
+        mangaSeries: fromSeries?.[1].trim() || fromTitle.series,
+        volume: fromTitle.volume ?? (fromSeries ? parseInt(fromSeries[2], 10) : null),
       };
     });
 }
