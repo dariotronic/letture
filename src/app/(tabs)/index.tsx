@@ -5,13 +5,14 @@ import { archive, listBooks, listManga, setVolume } from '@/db/repo';
 import { EnrichmentBar } from '@/features/EnrichmentBar';
 import { UpdateBanner } from '@/features/UpdateBanner';
 import { formatNumber, type StringKey } from '@/i18n/strings';
+import { Avatar } from '@/features/avatar';
 import { useApp, useData } from '@/state/app';
 import { F } from '@/ui/fonts';
 import { Icon } from '@/ui/Icon';
 import { Body, Card, Cover, Empty, H2, Progress, Row, Screen, Serif, Small } from '@/ui/kit';
 
 export default function Home() {
-  const { t, name, theme, lang, db, act } = useApp();
+  const { t, name, avatar, theme, lang, db, act } = useApp();
   const { colors } = theme;
   const year = new Date().getFullYear();
   const { data } = useData(async (d) => {
@@ -55,9 +56,7 @@ export default function Home() {
           </Text>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={t('tab.profile')} onPress={() => router.navigate('/profile')}>
-          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontFamily: F.title, fontSize: 19, color: colors.onPrimary }}>{(name || '?').slice(0, 1).toUpperCase()}</Text>
-          </View>
+          <Avatar uri={avatar} name={name} size={44} />
         </Pressable>
       </Row>
 

@@ -1,8 +1,28 @@
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
 export type IconName =
-  | 'home' | 'book' | 'manga' | 'user' | 'search' | 'scan' | 'plus' | 'back' | 'check' | 'more' | 'chevron'
-  | 'download' | 'shuffle' | 'trash' | 'list' | 'close' | 'quote' | 'archive' | 'minus' | 'camera' | 'image' | 'edit';
+  | 'home'
+  | 'book'
+  | 'manga'
+  | 'user'
+  | 'search'
+  | 'scan'
+  | 'plus'
+  | 'back'
+  | 'check'
+  | 'more'
+  | 'chevron'
+  | 'download'
+  | 'shuffle'
+  | 'trash'
+  | 'list'
+  | 'close'
+  | 'quote'
+  | 'archive'
+  | 'minus'
+  | 'camera'
+  | 'image'
+  | 'edit';
 
 type Props = { name: IconName; size?: number; color: string; strokeWidth?: number };
 
@@ -15,9 +35,13 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.8 }: Props) {
       {name === 'book' && <Path {...p} d="M4 19.5V4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5 1.5 1.5 0 0 0 5.5 21H20v-3" />}
       {name === 'manga' && (
         <>
-          <Rect {...p} x={3} y={4} width={5} height={16} rx={1} />
-          <Rect {...p} x={10} y={4} width={5} height={16} rx={1} />
-          <Path {...p} d="m16.5 5.5 3-.8 2.8 14.6-3 .8z" />
+          {/* Tre volumi uguali: i primi due dritti, il terzo inclinato appoggiato a terra. */}
+          {[2.2, 7.4, 12.6].map((x, i) => (
+            <G key={x} transform={i === 2 ? `rotate(16 ${x} 20)` : undefined}>
+              <Rect {...p} x={x} y={5} width={4.2} height={15} rx={0.9} />
+              <Path {...p} d={`M${x} 8.5h4.2`} />
+            </G>
+          ))}
         </>
       )}
       {name === 'user' && (

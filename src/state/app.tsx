@@ -45,7 +45,7 @@ type Ctx = Settings & {
    * Esegue un'azione dell'utente che modifica i dati e mostra un toast con "Annulla".
    * Il messaggio può dipendere dal risultato. Se l'azione fallisce, l'errore passa al chiamante.
    */
-  act: <T>(message: string | ((result: T) => string), fn: () => Promise<T>, opts?: { ms?: number }) => Promise<T>;
+  act: <T>(message: string | ((result: T) => string), fn: () => Promise<T>) => Promise<T>;
   release: Release | null;
   checkForUpdate: (manual?: boolean) => Promise<UpdateCheck>;
   enrichment: { done: number; total: number } | null;
@@ -112,14 +112,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const bump = useCallback(() => setDataVersion((v) => v + 1), []);
 
   const act = useCallback(
-    async <T,>(message: string | ((result: T) => string), fn: () => Promise<T>, opts?: { ms?: number }): Promise<T> => {
+    async <T,>(message: string | ((result: T) => string), fn: () => Promise<T>): Promise<T> => {
       const start = await undoBegin(db);
       const result = await fn();
       const end = await undoMark(db);
       bump();
       const text = typeof message === 'function' ? message(result) : message;
       showToast(text, {
-        ms: opts?.ms,
         undo:
           end > start
             ? async () => {
