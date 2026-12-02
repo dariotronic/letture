@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<myanimelist>
+  <myinfo>
+    <user_id>1</user_id>
+    <user_name>esempio</user_name>
+    <user_export_type>2</user_export_type>
+  </myinfo>
+  <manga>
+    <manga_mangadb_id>656</manga_mangadb_id>
+    <manga_title><![CDATA[Vagabond]]></manga_title>
+    <manga_volumes>37</manga_volumes>
+    <manga_chapters>327</manga_chapters>
+    <my_read_volumes>14</my_read_volumes>
+    <my_read_chapters>120</my_read_chapters>
+    <my_start_date>2025-06-01</my_start_date>
+    <my_finish_date>0000-00-00</my_finish_date>
+    <my_score>10</my_score>
+    <my_status>Reading</my_status>
+    <my_comments><![CDATA[Disegni & atmosfera]]></my_comments>
+    <my_times_read>0</my_times_read>
+  </manga>
+  <manga>
+    <manga_mangadb_id>1</manga_mangadb_id>
+    <manga_title><![CDATA[Monster]]></manga_title>
+    <manga_volumes>18</manga_volumes>
+    <manga_chapters>162</manga_chapters>
+    <my_read_volumes>18</my_read_volumes>
+    <my_read_chapters>162</my_read_chapters>
+    <my_start_date>0000-00-00</my_start_date>
+    <my_finish_date>2024-11-12</my_finish_date>
+    <my_score>9</my_score>
+    <my_status>Completed</my_status>
+    <my_comments><![CDATA[]]></my_comments>
+    <my_times_read>1</my_times_read>
+  </manga>
+  <manga>
+    <manga_mangadb_id>2</manga_mangadb_id>
+    <manga_title><![CDATA[Serie in corso]]></manga_title>
+    <manga_volumes>0</manga_volumes>
+    <manga_chapters>0</manga_chapters>
+    <my_read_volumes>3</my_read_volumes>
+    <my_read_chapters>4</my_read_chapters>
+    <my_start_date>0000-00-00</my_start_date>
+    <my_finish_date>0000-00-00</my_finish_date>
+    <my_score>0</my_score>
+    <my_status>On-Hold</my_status>
+    <my_comments><![CDATA[]]></my_comments>
+    <my_times_read>0</my_times_read>
+  </manga>
+  <manga>
+    <manga_mangadb_id>3</manga_mangadb_id>
+    <manga_title>Da leggere &amp; altro</manga_title>
+    <manga_volumes>13</manga_volumes>
+    <manga_chapters>147</manga_chapters>
+    <my_read_volumes>0</my_read_volumes>
+    <my_read_chapters>0</my_read_chapters>
+    <my_start_date>0000-00-00</my_start_date>
+    <my_finish_date>0000-00-00</my_finish_date>
+    <my_score>0</my_score>
+    <my_status>Plan to Read</my_status>
+    <my_comments></my_comments>
+    <my_times_read>0</my_times_read>
+  </manga>
+</myanimelist>

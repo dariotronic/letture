@@ -1,0 +1,215 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
+
+import { getSetting } from '@/db/repo';
+import { importBooks, importManga, pickBackup, pickGoodreads, pickMal, restoreBackup, saveBackup } from '@/features/dataTransfer';
+import { EnrichmentBar } from '@/features/EnrichmentBar';
+import { confirm } from '@/features/shelf';
+import { UpdateBanner } from '@/features/UpdateBanner';
+import { useApp, type ThemeMode } from '@/state/app';
+import { throttle } from '@/updates/logic';
+import { installedVersion } from '@/updates/updater';
+import { F } from '@/ui/fonts';
+import { Icon } from '@/ui/Icon';
+import { Button, Field, H1, Label, Row, Screen, Segmented, Small } from '@/ui/kit';
+
+export default function Profile() {
+  const app = useApp();
+  const { t, theme, name, palette, favorite, themeMode, lang, update, db, bump, runEnrichment, checkForUpdate, updateChecks } = app;
+  const { colors } = theme;
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(name);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [checkMsg, setCheckMsg] = useState<string | null>(null);
+
+  // Orologio aggiornato solo dopo un controllo, per non leggere Date.now() nel render.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const recent = throttle(updateChecks, nowMs).recent;
+  const last = recent.length ? Math.max(...recent) : null;
+  const minutes = last ? Math.max(0, Math.round((nowMs - last) / 60000)) : null;
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } catch {
+      Alert.alert('', t('import.invalid'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rows: { key: string; label: string; onPress: () => void }[] = [
+    { key: 'archive', label: t('profile.archive'), onPress: () => router.push('/archive') },
+    {
+      key: 'gr',
+      label: t('profile.importGoodreads'),
+      onPress: () =>
+        run('gr', async () => {
+          const books = await pickGoodreads();
+          if (!books) return;
+          const ok = await confirm(t('import.previewBooks', { n: books.length, skip: 0 }), t('import.confirm'), t('common.cancel'));
+          if (!ok) return;
+          const r = await importBooks(db, books);
+          bump();
+          Alert.alert('', `${t('import.previewBooks', { n: r.added, skip: r.skipped })}\n\n${t('import.done')}`);
+          runEnrichment();
+        }),
+    },
+    {
+      key: 'mal',
+      label: t('profile.importMal'),
+      onPress: () =>
+        run('mal', async () => {
+          const list = await pickMal();
+          if (!list) return;
+          const ok = await confirm(t('import.previewManga', { n: list.length, skip: 0 }), t('import.confirm'), t('common.cancel'));
+          if (!ok) return;
+          const r = await importManga(db, list);
+          bump();
+          Alert.alert('', `${t('import.previewManga', { n: r.added, skip: r.skipped })}\n\n${t('import.done')}`);
+          runEnrichment();
+        }),
+    },
+    {
+      key: 'export',
+      label: t('profile.exportBackup'),
+      onPress: () =>
+        run('export', async () => {
+          if (await saveBackup(db)) Alert.alert('', t('backup.saved'));
+        }),
+    },
+    {
+      key: 'restore',
+      label: t('profile.restoreBackup'),
+      onPress: () =>
+        run('restore', async () => {
+          const b = await pickBackup();
+          if (!b) return;
+          if (!(await confirm(t('backup.restoreConfirm'), t('profile.restoreBackup'), t('common.cancel')))) return;
+          await restoreBackup(db, b);
+          // Ricarica le impostazioni salvate nel backup (nome, colori, lingua…).
+          const patch: Record<string, unknown> = {};
+          for (const k of ['name', 'lang', 'themeMode', 'palette', 'favorite'] as const) patch[k] = await getSetting(db, k, app[k]);
+          await update({ ...patch, onboarded: true });
+          bump();
+          Alert.alert('', t('backup.restored'));
+        }),
+    },
+  ];
+
+  return (
+    <Screen>
+      <H1>{t('profile.title')}</H1>
+      <UpdateBanner />
+      <EnrichmentBar />
+
+      <Row gap={14}>
+        <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontFamily: F.title, fontSize: 24, color: colors.onPrimary }}>{(name || '?').slice(0, 1).toUpperCase()}</Text>
+        </View>
+        <View style={{ flex: 1, gap: 4 }}>
+          {editingName ? (
+            <Field
+              value={draftName}
+              onChangeText={setDraftName}
+              autoFocus
+              onEndEditing={async () => {
+                if (draftName.trim()) await update({ name: draftName.trim() });
+                setEditingName(false);
+              }}
+            />
+          ) : (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('profile.name')} onPress={() => setEditingName(true)}>
+              <Text style={{ fontFamily: F.title, fontSize: 24, color: colors.text }}>{name}</Text>
+            </Pressable>
+          )}
+          {favorite ? (
+            <Row gap={8}>
+              <Small numberOfLines={1} style={{ flexShrink: 1 }}>
+                {t('profile.colorsFrom')} <Text style={{ fontFamily: F.italic, fontSize: 13, color: colors.text }}>{favorite.title}</Text>
+              </Small>
+              <Row gap={3}>
+                {(palette?.swatches ?? []).slice(0, 4).map((s) => (
+                  <View key={s} style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: s }} />
+                ))}
+              </Row>
+            </Row>
+          ) : null}
+        </View>
+        <Button small kind="secondary" title={t('profile.change')} onPress={() => router.push('/favorite')} />
+      </Row>
+
+      <View style={{ gap: 8 }}>
+        <Label>{t('profile.theme')}</Label>
+        <Segmented<ThemeMode>
+          value={themeMode}
+          onChange={(v) => update({ themeMode: v })}
+          options={[
+            { value: 'system', label: t('profile.theme.system') },
+            { value: 'light', label: t('profile.theme.light') },
+            { value: 'dark', label: t('profile.theme.dark') },
+          ]}
+        />
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Label>{t('profile.language')}</Label>
+        <Segmented
+          value={lang}
+          onChange={(v) => update({ lang: v })}
+          options={[
+            { value: 'it', label: 'IT' },
+            { value: 'en', label: 'EN' },
+          ]}
+        />
+      </View>
+
+      <View style={{ backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border }}>
+        {rows.map((r, i) => (
+          <Pressable
+            key={r.key}
+            accessibilityRole="button"
+            disabled={!!busy}
+            onPress={r.onPress}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              minHeight: 54,
+              paddingHorizontal: 16,
+              borderTopWidth: i ? 1 : 0,
+              borderTopColor: colors.border,
+              opacity: pressed || busy === r.key ? 0.6 : 1,
+            })}>
+            <Text style={{ fontFamily: F.medium, fontSize: 14, color: colors.text }}>{r.label}</Text>
+            <Icon name="chevron" size={16} color={colors.muted} strokeWidth={2} />
+          </Pressable>
+        ))}
+      </View>
+
+      <Row style={{ justifyContent: 'space-between' }}>
+        <View style={{ gap: 2, flex: 1 }}>
+          <Text style={{ fontFamily: F.semi, fontSize: 13, color: colors.text }}>{t('profile.version', { v: installedVersion() })}</Text>
+          <Small style={{ fontSize: 11 }}>
+            {checkMsg ?? (minutes !== null ? t('profile.lastCheck', { when: `${minutes} min`, n: recent.length }) : t('profile.neverChecked'))}
+          </Small>
+        </View>
+        <Button
+          small
+          kind="secondary"
+          title={t('profile.check')}
+          loading={busy === 'check'}
+          onPress={() =>
+            run('check', async () => {
+              const r = await checkForUpdate(true);
+              setNowMs(Date.now());
+              setCheckMsg(r === 'none' ? t('profile.upToDate') : r === 'throttled' ? t('profile.lastCheck', { when: `${minutes ?? 0} min`, n: 5 }) : r === 'error' ? t('common.error') : null);
+            })
+          }
+        />
+      </Row>
+    </Screen>
+  );
+}

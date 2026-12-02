@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Calcola la prossima versione dai commit convenzionali dall'ultimo tag vX.Y.Z.
+//   feat:            → minor
+//   fix: / perf: ... → patch
+//   feat!: / BREAKING CHANGE → major
+// Senza tag precedenti usa la versione di package.json.
+// Stampa "version=X.Y.Z" e "release=true|false" (formato GITHUB_OUTPUT).
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+const sh = (cmd) => execSync(cmd, { encoding: 'utf8' }).trim();
+
+let lastTag = '';
+try {
+  lastTag = sh('git describe --tags --abbrev=0 --match "v[0-9]*"');
+} catch {
+  // nessun tag: prima release
+}
+
+if (!lastTag) {
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+  console.log(`version=${version}`);
+  console.log('release=true');
+  process.exit(0);
+}
+
+const SEP = '---8<---';
+const log = sh(`git log ${lastTag}..HEAD --format=%B${SEP}`);
+const commits = log.split(SEP).map((c) => c.trim()).filter(Boolean);
+
+let bump = 0; // 0 nessuna, 1 patch, 2 minor, 3 major
+for (const c of commits) {
+  const head = c.split('\n')[0];
+  if (/^\w+(\(.+\))?!:/.test(head) || /BREAKING CHANGE/.test(c)) bump = Math.max(bump, 3);
+  else if (/^feat(\(.+\))?:/.test(head)) bump = Math.max(bump, 2);
+  else if (/^(fix|perf|refactor|revert)(\(.+\))?:/.test(head)) bump = Math.max(bump, 1);
+}
+
+let [major, minor, patch] = lastTag.replace(/^v/, '').split('.').map(Number);
+if (bump === 3) [major, minor, patch] = [major + 1, 0, 0];
+else if (bump === 2) [minor, patch] = [minor + 1, 0];
+else if (bump === 1) patch += 1;
+
+console.log(`version=${major}.${minor}.${patch}`);
+console.log(`release=${bump > 0}`);

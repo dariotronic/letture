@@ -1,0 +1,172 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { deleteItem, getBook, setBookStatus, updateBook } from '@/db/repo';
+import type { BookStatus } from '@/db/types';
+import { NotesSection } from '@/features/notes';
+import { AddToListSheet, confirm } from '@/features/shelf';
+import { formatDate } from '@/i18n/strings';
+import { useApp, useData } from '@/state/app';
+import { BookRating } from '@/ui/BookRating';
+import { F } from '@/ui/fonts';
+import { Icon } from '@/ui/Icon';
+import { Body, Button, Chip, Chips, Cover, H2, IconButton, Label, Progress, Row, Serif, Small } from '@/ui/kit';
+
+const STATUSES: BookStatus[] = ['reading', 'to_read', 'read', 'abandoned'];
+
+export default function BookDetail() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const bookId = Number(id);
+  const { t, theme, db, bump, lang } = useApp();
+  const { colors } = theme;
+  const { data: book } = useData((d) => getBook(d, bookId), [bookId]);
+  const [tab, setTab] = useState<'notes' | 'plot'>('notes');
+  const [lists, setLists] = useState(false);
+  const [page, setPage] = useState<string | null>(null);
+  if (!book) return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} />;
+
+  const save = async (patch: Parameters<typeof updateBook>[2]) => {
+    await updateBook(db, book.id, patch);
+    bump();
+  };
+  const pct = book.pages && book.current_page ? book.current_page / book.pages : 0;
+  const meta = [
+    [String(book.original_year ?? book.year ?? '—'), t('common.year')],
+    [String(book.pages ?? '—'), t('common.pages')],
+    [(book.language ?? '—').toUpperCase().slice(0, 2), t('common.language')],
+    [book.publisher ?? '—', t('common.publisher')],
+  ];
+
+  return (
+    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.tint }}>
+      <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: 48 }}>
+        <View style={{ backgroundColor: colors.tint, paddingHorizontal: 20, paddingBottom: 22, alignItems: 'center', gap: 14 }}>
+          <Row style={{ alignSelf: 'stretch', justifyContent: 'space-between' }}>
+            <IconButton name="back" label="Indietro" onPress={() => router.back()} />
+            <IconButton
+              name="trash"
+              label={t('common.delete')}
+              onPress={async () => {
+                if (await confirm(t('book.deleteConfirm'), t('common.delete'), t('common.cancel'))) {
+                  await deleteItem(db, 'book', book.id);
+                  bump();
+                  router.back();
+                }
+              }}
+            />
+          </Row>
+          <Cover uri={book.cover_url} title={book.title} width={130} />
+          <View style={{ alignItems: 'center', gap: 4 }}>
+            <Text accessibilityRole="header" style={{ fontFamily: F.title, fontSize: 28, lineHeight: 32, color: colors.text, textAlign: 'center' }}>
+              {book.title}
+            </Text>
+            {book.series ? <Small>{book.series}</Small> : null}
+            <Serif italic style={{ fontSize: 16, color: colors.muted, textAlign: 'center' }}>
+              {book.authors.join(', ')}
+            </Serif>
+          </View>
+        </View>
+
+        <View style={{ paddingHorizontal: 20, paddingTop: 18, gap: 20 }}>
+          <View style={{ flexDirection: 'row', backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14, paddingVertical: 12 }}>
+            {meta.map(([v, l], i) => (
+              <View key={l} style={{ flex: 1, alignItems: 'center', gap: 2, borderLeftWidth: i ? 1 : 0, borderLeftColor: colors.border, paddingHorizontal: 4 }}>
+                <Text numberOfLines={1} style={{ fontFamily: F.bold, fontSize: 14, color: colors.text }}>
+                  {v}
+                </Text>
+                <Small style={{ fontSize: 11 }}>{l}</Small>
+              </View>
+            ))}
+          </View>
+
+          <Chips>
+            {STATUSES.map((s) => (
+              <Chip
+                key={s}
+                label={t(`book.statusOne.${s}`)}
+                active={book.status === s}
+                onPress={async () => {
+                  await setBookStatus(db, book, s);
+                  bump();
+                }}
+              />
+            ))}
+          </Chips>
+
+          {book.status === 'reading' && book.pages ? (
+            <View style={{ gap: 8 }}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Label>{t('book.currentPage')}</Label>
+                <Small>{Math.round(pct * 100)}%</Small>
+              </Row>
+              <Row gap={10}>
+                <IconButton name="minus" label="-10" onPress={() => save({ current_page: Math.max(0, (book.current_page ?? 0) - 10) })} />
+                <TextInput
+                  accessibilityLabel={t('book.currentPage')}
+                  keyboardType="number-pad"
+                  value={page ?? String(book.current_page ?? 0)}
+                  onChangeText={setPage}
+                  onEndEditing={() => {
+                    const n = parseInt(page ?? '', 10);
+                    if (Number.isFinite(n)) save({ current_page: Math.min(book.pages ?? n, Math.max(0, n)) });
+                    setPage(null);
+                  }}
+                  style={{ flex: 1, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, textAlign: 'center', fontFamily: F.semi, fontSize: 16, color: colors.text }}
+                />
+                <IconButton name="plus" label="+10" onPress={() => save({ current_page: Math.min(book.pages ?? 0, (book.current_page ?? 0) + 10) })} />
+              </Row>
+              <Progress value={pct} />
+              <Small>{t('book.progress', { page: book.current_page ?? 0, total: book.pages })}</Small>
+            </View>
+          ) : null}
+
+          <View style={{ gap: 6 }}>
+            <Label>{t('common.yourRating')}</Label>
+            <BookRating value={book.rating} onChange={(v) => save({ rating: v })} />
+            {book.finished_at ? <Small>{t('book.finishedOn', { date: formatDate(book.finished_at, lang) })}</Small> : null}
+          </View>
+
+          <Row gap={22} style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            {(['notes', 'plot'] as const).map((k) => (
+              <Pressable
+                key={k}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === k }}
+                onPress={() => setTab(k)}
+                style={{ paddingVertical: 10, borderBottomWidth: 2.5, borderBottomColor: tab === k ? colors.primary : 'transparent', marginBottom: -1 }}>
+                <Text style={{ fontFamily: tab === k ? F.semi : F.medium, fontSize: 14, color: tab === k ? colors.text : colors.muted }}>
+                  {k === 'notes' ? t('common.notes') : t('common.plot')}
+                </Text>
+              </Pressable>
+            ))}
+          </Row>
+          {tab === 'notes' ? (
+            <>
+              {book.review ? (
+                <View style={{ gap: 6 }}>
+                  <H2 style={{ fontSize: 17 }}>{t('book.review')}</H2>
+                  <Body>{book.review}</Body>
+                </View>
+              ) : null}
+              <NotesSection type="book" id={book.id} />
+            </>
+          ) : (
+            <Body>{book.description ?? '—'}</Body>
+          )}
+
+          <Button kind="secondary" title={t('lists.addTo')} onPress={() => setLists(true)} />
+          {book.contributors.length ? <Small>{book.contributors.join(', ')}</Small> : null}
+          {book.isbn13 || book.isbn ? (
+            <Row gap={6}>
+              <Icon name="scan" size={14} color={colors.muted} />
+              <Small>ISBN {book.isbn13 ?? book.isbn}</Small>
+            </Row>
+          ) : null}
+        </View>
+      </ScrollView>
+      <AddToListSheet visible={lists} onClose={() => setLists(false)} type="book" id={book.id} />
+    </SafeAreaView>
+  );
+}
