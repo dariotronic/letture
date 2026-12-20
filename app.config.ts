@@ -6,10 +6,12 @@ import pkg from './package.json';
 const version = process.env.APP_VERSION ?? pkg.version;
 const [major, minor, patch] = version.split('.').map((n: string) => parseInt(n, 10) || 0);
 const versionCode = major * 1_000_000 + minor * 1_000 + patch;
+// APP_VARIANT=preview: build di prova da installare accanto all'app vera, senza toccarne i dati.
+const preview = process.env.APP_VARIANT === 'preview';
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: 'Letture',
+  name: preview ? 'Letture (prova)' : 'Letture',
   slug: 'letture',
   version,
   orientation: 'portrait',
@@ -17,7 +19,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: 'letture',
   userInterfaceStyle: 'automatic',
   android: {
-    package: 'io.github.dariotronic.letture',
+    package: preview ? 'io.github.dariotronic.letture.preview' : 'io.github.dariotronic.letture',
     versionCode,
     adaptiveIcon: {
       backgroundColor: '#B4573A',
