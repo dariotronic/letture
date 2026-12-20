@@ -6,6 +6,7 @@ import { AppState, useColorScheme } from 'react-native';
 import { enrichBook, findCover } from '@/api/books';
 import { fetchMangaByMalId } from '@/api/manga';
 import { getSetting, setSetting, updateBook, updateManga, getManga } from '@/db/repo';
+import type { Book } from '@/db/types';
 import { undoBegin, undoMark, undoRange } from '@/db/undo';
 import { cleanupCustomCovers } from '@/features/customCover';
 import { STRINGS, format, type Lang, type StringKey } from '@/i18n/strings';
@@ -15,7 +16,7 @@ import { canCheck, EMPTY_UPDATE_STATE, type Release, type UpdateState } from '@/
 import { checkLatestRelease } from '@/updates/updater';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type Favorite = { type: 'book' | 'manga'; title: string; author: string | null; cover: string | null };
+export type Favorite = { type: 'book' | 'comic' | 'manga'; title: string; author: string | null; cover: string | null };
 export type StoredPalette = Seed & { swatches: string[] };
 /** Sezioni visibili: spegnerne una la toglie dalla barra in basso, i dati restano. */
 export type Sections = { books: boolean; comics: boolean; manga: boolean };
@@ -182,8 +183,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (enriching.current) return;
     enriching.current = true;
     try {
-      const books = await db.getAllAsync<{ id: number; title: string; authors: string; isbn: string | null; isbn13: string | null }>(
-        'SELECT id, title, authors, isbn, isbn13 FROM books WHERE enriched = 0',
+      type Pending = { id: number; title: string; authors: string; isbn: string | null; isbn13: string | null; pages: number | null; language: string | null; description: string | null };
+      const books = await db.getAllAsync<Pending>(
+        'SELECT id, title, authors, isbn, isbn13, pages, language, description FROM books WHERE enriched = 0',
       );
       const manga = await db.getAllAsync<{ id: number; mal_id: number }>('SELECT id, mal_id FROM manga WHERE enriched = 0 AND mal_id IS NOT NULL');
       const total = books.length + manga.length;
@@ -210,7 +212,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       for (const b of books) {
         const authors = JSON.parse(b.authors || '[]') as string[];
-        const patch = await enrichBook({ title: b.title, authors, isbn: b.isbn, isbn13: b.isbn13 }).catch(() => ({}));
+        const patch: Partial<Book> = await enrichBook({ title: b.title, authors, isbn: b.isbn, isbn13: b.isbn13 }).catch(() => ({}));
+        // Completa soltanto: pagine, lingua e trama già note (importate o scritte a mano) restano.
+        if (b.pages) delete patch.pages;
+        if (b.language) delete patch.language;
+        if (b.description) delete patch.description;
         await updateBook(db, b.id, { ...patch, enriched: 1 });
         setEnrichment({ done: ++done, total });
         if (done % 3 === 0) bump();

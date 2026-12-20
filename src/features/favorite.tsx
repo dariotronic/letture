@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { searchBooks } from '@/api/books';
+import { searchComics } from '@/api/comics';
 import { searchManga } from '@/api/manga';
 import { extractPalette, rotatePalette, type Palette } from '@/palette/extract';
 import { paletteFromImageUrl } from '@/palette/fromImage';
@@ -13,23 +14,25 @@ import { Body, Button, Cover, Field, Label, Progress, Row, Serif, Small } from '
 
 import { useSearch } from './useSearch';
 
+const PER_TYPE = 4;
+
 async function searchFavorites(q: string): Promise<Favorite[]> {
-  const [books, manga] = await Promise.all([searchBooks(q).catch(() => []), searchManga(q).catch(() => [])]);
-  const m: Favorite[] = manga.slice(0, 5).map((x) => ({ type: 'manga', title: x.title, author: x.authors?.[0] ?? null, cover: x.cover_url ?? null }));
-  const b: Favorite[] = books
-    .filter((x) => x.cover_url)
-    .slice(0, 5)
-    .map((x) => ({ type: 'book', title: x.title, author: x.authors?.[0] ?? null, cover: x.cover_url ?? null }));
-  // Alterna i risultati, così entrambi i tipi compaiono in cima.
+  const [books, comics, manga] = await Promise.all([searchBooks(q).catch(() => []), searchComics(q).catch(() => []), searchManga(q).catch(() => [])]);
+  const pick = (type: Favorite['type'], list: { title: string; authors?: string[] | null; cover_url?: string | null }[]): Favorite[] =>
+    list
+      .filter((x) => x.cover_url)
+      .slice(0, PER_TYPE)
+      .map((x) => ({ type, title: x.title, author: x.authors?.[0] ?? null, cover: x.cover_url ?? null }));
+  const b = pick('book', books);
+  const c = pick('comic', comics);
+  const m = pick('manga', manga);
+  // Alterna i risultati, così tutti e tre i tipi compaiono in cima.
   const mixed: Favorite[] = [];
-  for (let i = 0; i < 5; i++) {
-    if (b[i]) mixed.push(b[i]);
-    if (m[i]) mixed.push(m[i]);
-  }
-  return mixed.filter((x) => x.cover);
+  for (let i = 0; i < PER_TYPE; i++) for (const list of [b, c, m]) if (list[i]) mixed.push(list[i]);
+  return mixed;
 }
 
-/** Ricerca unica su libri e manga, per scegliere il titolo preferito. */
+/** Ricerca unica su libri, fumetti e manga, per scegliere il titolo preferito. */
 export function FavoritePicker({ selected, onSelect }: { selected: Favorite | null; onSelect: (f: Favorite) => void }) {
   const { theme, t } = useApp();
   const { colors } = theme;
@@ -40,7 +43,7 @@ export function FavoritePicker({ selected, onSelect }: { selected: Favorite | nu
 
   return (
     <View style={{ gap: 10 }}>
-      <Field label={t('onb.favorite')} value={q} onChangeText={setQ} placeholder="Il Gattopardo, Vagabond…" autoCorrect={false} returnKeyType="search" />
+      <Field label={t('onb.favorite')} value={q} onChangeText={setQ} placeholder="Il Gattopardo, Dylan Dog, Vagabond…" autoCorrect={false} returnKeyType="search" />
       {loading ? <ActivityIndicator color={colors.primary} /> : null}
       {results.length > 0 && (
         <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
@@ -58,7 +61,7 @@ export function FavoritePicker({ selected, onSelect }: { selected: Favorite | nu
                   <Serif numberOfLines={2}>{r.title}</Serif>
                   {r.author ? <Small numberOfLines={1}>{r.author}</Small> : null}
                   <Text style={{ alignSelf: 'flex-start', fontFamily: F.semi, fontSize: 11, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 99, backgroundColor: colors.tint, color: colors.text, overflow: 'hidden' }}>
-                    {r.type === 'book' ? t('common.book') : t('common.manga')}
+                    {r.type === 'book' ? t('common.book') : r.type === 'comic' ? t('common.comic') : t('common.manga')}
                   </Text>
                 </View>
                 {on ? (

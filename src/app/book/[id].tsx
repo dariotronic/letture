@@ -88,7 +88,7 @@ export default function BookDetail() {
               <Icon name="edit" size={16} color={colors.onPrimary} />
             </View>
           </Pressable>
-          <View style={{ alignItems: 'center', gap: 4 }}>
+          <Pressable accessibilityLabel={t('book.editInfo')} onPress={() => setMetaSheet(true)} style={{ alignItems: 'center', gap: 4 }}>
             <Text accessibilityRole="header" style={{ fontFamily: F.title, fontSize: 28, lineHeight: 32, color: colors.text, textAlign: 'center' }}>
               {book.title}
             </Text>
@@ -96,7 +96,7 @@ export default function BookDetail() {
             <Serif italic style={{ fontSize: 16, color: colors.muted, textAlign: 'center' }}>
               {book.authors.join(', ')}
             </Serif>
-          </View>
+          </Pressable>
         </View>
 
         <View style={{ paddingHorizontal: 20, paddingTop: 18, gap: 20 }}>
@@ -277,9 +277,11 @@ export default function BookDetail() {
   );
 }
 
-/** Modifica a mano di uscita, pagine, lingua ed editore. */
+/** Modifica a mano di titolo, autori, uscita, pagine, lingua ed editore. */
 function MetaSheet({ book, onClose, onSave }: { book: Book; onClose: () => void; onSave: (patch: Partial<Book>) => Promise<unknown> }) {
   const { t } = useApp();
+  const [title, setTitle] = useState(book.title);
+  const [authors, setAuthors] = useState(book.authors.join(', '));
   const [year, setYear] = useState(String(book.original_year ?? book.year ?? ''));
   const [pages, setPages] = useState(book.pages ? String(book.pages) : '');
   const [language, setLanguage] = useState(book.language ?? '');
@@ -291,6 +293,8 @@ function MetaSheet({ book, onClose, onSave }: { book: Book; onClose: () => void;
 
   return (
     <Sheet visible onClose={onClose} title={t('book.editInfo')}>
+      <Field label={t('manual.bookTitle')} value={title} onChangeText={setTitle} autoCapitalize="sentences" />
+      <Field label={t('manual.authors')} value={authors} onChangeText={setAuthors} placeholder={t('manual.authorsHint')} autoCapitalize="words" autoCorrect={false} />
       <Row gap={12}>
         <View style={{ flex: 1 }}>
           <Field label={t('common.year')} value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4} />
@@ -303,11 +307,17 @@ function MetaSheet({ book, onClose, onSave }: { book: Book; onClose: () => void;
       <Field label={t('common.publisher')} value={publisher} onChangeText={setPublisher} autoCapitalize="words" />
       <Button
         title={t('common.save')}
+        disabled={!title.trim()}
         onPress={async () => {
           const y = num(year);
           const p = num(pages);
           // L'anno mostrato è quello della prima uscita: è quello che si modifica.
           await onSave({
+            title: title.trim(),
+            authors: authors
+              .split(',')
+              .map((a) => a.trim())
+              .filter(Boolean),
             original_year: y,
             ...(y ? {} : { year: null }),
             pages: p,

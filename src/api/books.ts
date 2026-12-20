@@ -3,6 +3,7 @@ import type { Lang } from '@/i18n/strings';
 
 import { getJson, rateLimited } from './http';
 import { authorMatches, mainTitle, norm, titleMatches } from './match';
+import { searchSbn, searchSbnIsbn, toIsbn13 } from './sbn';
 
 export type BookResult = NewBook & { key: string };
 
@@ -189,12 +190,15 @@ export function titleScore(q: string, title: string): number {
 
 const dedupKey = (b: BookResult) => `${mainTitle(b.title)}|${norm(b.authors?.[0] ?? '').split(' ').pop() ?? ''}`;
 
+/** Dati che una fonte può completare quando lo stesso libro arriva da un'altra. */
+const FILLABLE = ['cover_url', 'description', 'publisher', 'year', 'pages', 'isbn', 'isbn13', 'language'] as const;
+
 /**
- * Unisce i risultati di Open Library e Apple Books e li ordina con lo stesso criterio, così
- * l'ordine non dipende da quale fonte risponde: corrispondenza del titolo, autore nominato nella
- * ricerca, posizione nella fonte, presenza in entrambe le fonti, lingua e copertina.
+ * Unisce i risultati di Open Library, del catalogo SBN e di Apple Books e li ordina con lo stesso
+ * criterio, così l'ordine non dipende da quale fonte risponde: corrispondenza del titolo, autore
+ * nominato nella ricerca, posizione nella fonte, presenza in più fonti, lingua e copertina.
  */
-export function mergeBookResults(q: string, ol: BookResult[], ap: BookResult[], lang: Lang): BookResult[] {
+export function mergeBookResults(q: string, ol: BookResult[], ap: BookResult[], lang: Lang, sbn: BookResult[] = []): BookResult[] {
   const nq = ` ${norm(q)} `;
   const merged = new Map<string, { b: BookResult; rank: number; both: boolean }>();
   const add = (list: BookResult[]) =>
@@ -206,11 +210,19 @@ export function mergeBookResults(q: string, ol: BookResult[], ap: BookResult[], 
         merged.set(k, { b, rank: i, both: false });
         return;
       }
-      // Open Library ha ISBN, pagine ed editore; Apple la copertina dell'edizione e la trama.
-      prev.b = { ...prev.b, cover_url: prev.b.cover_url ?? b.cover_url, description: prev.b.description ?? b.description };
+      // Open Library ha ISBN, pagine ed editore; SBN l'edizione italiana; Apple la copertina e la trama.
+      const filled: BookResult = { ...prev.b };
+      for (const f of FILLABLE) if (filled[f] == null && b[f] != null) (filled as Record<string, unknown>)[f] = b[f];
+      // Apple cerca nel negozio della lingua dell'app: la sua copertina è quella dell'edizione giusta,
+      // mentre quella dell'opera su Open Library è spesso di un'edizione straniera.
+      if (b.source === 'apple' && b.cover_url) filled.cover_url = b.cover_url;
+      prev.b = filled;
       prev.rank = Math.min(prev.rank, i);
       prev.both = true;
     });
+  // SBN per primo: è l'edizione italiana, quindi editore, anno e ISBN giusti; le altre fonti
+  // aggiungono copertina, pagine e trama.
+  add(sbn);
   add(ol);
   add(ap);
   const score = ({ b, rank, both }: { b: BookResult; rank: number; both: boolean }) => {
@@ -218,8 +230,8 @@ export function mergeBookResults(q: string, ol: BookResult[], ap: BookResult[], 
     const surnames = (b.authors ?? []).map((a) => norm(a).split(' ').pop() ?? '').filter((s) => s.length > 2);
     const named = surnames.filter((s) => nq.includes(` ${s} `));
     const titlePart = named.reduce((acc, s) => acc.replace(` ${s} `, ' '), nq).trim();
-    // Su Apple si cerca nel negozio italiano: i risultati sono edizioni italiane.
-    const italian = lang === 'it' && (b.language === 'ita' || b.source === 'apple');
+    // Su Apple si cerca nel negozio italiano e SBN è il catalogo italiano: sono edizioni italiane.
+    const italian = lang === 'it' && (b.language === 'ita' || b.source === 'apple' || b.source === 'sbn');
     return (
       Math.max(titleScore(q, b.title), named.length && titlePart ? titleScore(titlePart, b.title) : 0) +
       (named.length ? 30 : 0) +
@@ -239,28 +251,47 @@ export function mergeBookResults(q: string, ol: BookResult[], ap: BookResult[], 
 }
 
 /**
- * Ricerca dei libri: Open Library (aperto, senza chiave) e Apple Books (senza chiave) insieme.
- * Entrambi hanno limiti per singolo telefono e non una quota giornaliera condivisa, quindi
- * i risultati restano costanti. I fumetti restano fuori: hanno la loro sezione.
- * Per un ISBN si prova anche Google Books, per i codici che le altre due fonti non conoscono.
+ * Ricerca dei libri: Open Library, Apple Books e, in italiano, il catalogo SBN delle biblioteche
+ * (tutti senza chiave). Hanno limiti per singolo telefono e non una quota giornaliera condivisa,
+ * quindi i risultati restano costanti. Apple conosce solo i libri che esistono anche come ebook:
+ * SBN copre i libri italiani solo su carta. I fumetti restano fuori: hanno la loro sezione.
+ * Per un ISBN si prova anche Google Books, per i codici che le altre fonti non conoscono.
  */
 export async function searchBooks(q: string, lang: Lang = 'it'): Promise<BookResult[]> {
   if (isIsbn(q)) {
     const isbn = q.replace(/[-\s]/g, '');
-    const [ol, ap] = await Promise.all([
+    const [ol, ap, sbn] = await Promise.all([
       searchOpenLibrary(`isbn:${isbn}`).catch(() => [] as BookResult[]),
       appleSearch(`https://itunes.apple.com/lookup?isbn=${isbn}&country=${lang === 'it' ? 'it' : 'us'}`, true).catch(() => [] as AppleBook[]),
+      // Il catalogo SBN ha solo edizioni italiane: per un ISBN si interroga comunque, costa poco.
+      searchSbnIsbn(isbn).catch(() => [] as BookResult[]),
     ]);
-    const found = mergeBookResults(q, ol, ap.map(fromApple), lang).map((b) => ({ ...b, isbn13: b.isbn13 ?? (isbn.length === 13 ? isbn : null) }));
-    if (found.length) return found;
+    // Un ISBN è un'edizione sola: le schede delle varie fonti diventano un unico risultato, con i dati
+    // dell'edizione (SBN prima, poi Open Library e Apple) e il codice scansionato, non quello di un'altra
+    // edizione della stessa opera che Open Library mette per primo.
+    const all = [...sbn.slice(0, 1), ...ol.slice(0, 1), ...ap.slice(0, 1).map(fromApple)].filter((b) => b.title);
+    if (all.length) {
+      // La copertina di Open Library per l'opera può essere di un'edizione straniera: si usa quella
+      // di questo ISBN, o quella di Apple; se non c'è, la cerca l'arricchimento dopo l'aggiunta.
+      const olIsbnCover = `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`;
+      const appleCover = ap[0]?.artworkUrl100 ? bigArtwork(ap[0].artworkUrl100) : null;
+      const cover = appleCover ?? ((await exists(`${olIsbnCover}?default=false`)) ? olIsbnCover : null);
+      const one: BookResult = { ...all[0], cover_url: cover };
+      for (const b of all.slice(1)) {
+        for (const f of FILLABLE) if (f !== 'cover_url' && one[f] == null && b[f] != null) (one as Record<string, unknown>)[f] = b[f];
+        if (!one.authors?.length) one.authors = b.authors;
+      }
+      return [{ ...one, isbn: isbn.length === 10 ? isbn : null, isbn13: isbn.length === 13 ? isbn : toIsbn13(isbn) }];
+    }
     return searchGoogleBooks(isbn).catch(() => []);
   }
-  const [ol, ap] = await Promise.all([
+  const [ol, ap, sbn] = await Promise.all([
     searchOpenLibrary(q, lang).catch(() => null),
     appleEbooks(q, lang).catch(() => null),
+    lang === 'it' ? searchSbn(q).catch(() => null) : Promise.resolve([] as BookResult[]),
   ]);
-  if (!ol && !ap) throw new Error('offline');
-  return mergeBookResults(q, ol ?? [], (ap ?? []).filter((r) => !isAppleComic(r)).map(fromApple), lang);
+  if (!ol && !ap && !sbn) throw new Error('offline');
+  return mergeBookResults(q, ol ?? [], (ap ?? []).filter((r) => !isAppleComic(r)).map(fromApple), lang, sbn ?? []);
 }
 
 /** Copertina da Apple Books: prima per ISBN, poi per titolo e autore. Nessuna chiave richiesta. */
@@ -360,5 +391,8 @@ export async function lookupIsbn(raw: string): Promise<{ title: string; authors:
   if (ol) return { title: ol.title, authors: ol.authors ?? [], cover: ol.cover_url ?? null };
   const ap = (await appleSearch(`https://itunes.apple.com/lookup?isbn=${isbn}&country=it`).catch(() => []))[0];
   if (ap?.trackName) return { title: ap.trackName, authors: ap.artistName ? [ap.artistName] : [], cover: ap.artworkUrl100 ? bigArtwork(ap.artworkUrl100) : null };
+  // Ultima risorsa: il catalogo SBN ha le edizioni italiane, ma non le copertine.
+  const s = (await searchSbnIsbn(isbn).catch(() => []))[0];
+  if (s) return { title: s.title, authors: s.authors ?? [], cover: null };
   return null;
 }

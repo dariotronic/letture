@@ -38,6 +38,16 @@ describe('mergeBookResults', () => {
     expect(r[r.length - 1].title).toContain('Analisi del libro');
   });
 
+  it('preferisce la copertina di Apple, che è dell’edizione nella lingua dell’app', () => {
+    const r = mergeBookResults(
+      'il nome della rosa',
+      [b('Il nome della rosa', 'Umberto Eco', 'openlibrary', { cover_url: 'https://ol/the-name-of-the-rose.jpg' })],
+      [b('Il nome della rosa', 'Umberto Eco', 'apple', { cover_url: 'https://apple/il-nome-della-rosa.jpg' })],
+      'it',
+    );
+    expect(r[0].cover_url).toBe('https://apple/il-nome-della-rosa.jpg');
+  });
+
   it('riconosce il cognome dell’autore nella ricerca', () => {
     const r = mergeBookResults('eco pendolo', [b('Colloqui con Umberto Eco', 'Thomas Stauder', 'openlibrary')], [b('Il pendolo di Foucault', 'Umberto Eco', 'apple')], 'it');
     expect(r[0].title).toBe('Il pendolo di Foucault');
