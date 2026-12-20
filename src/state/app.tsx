@@ -16,7 +16,7 @@ import { canCheck, EMPTY_UPDATE_STATE, type Release, type UpdateState } from '@/
 import { checkLatestRelease } from '@/updates/updater';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type Favorite = { type: 'book' | 'manga'; title: string; author: string | null; cover: string | null };
+export type Favorite = { type: 'book' | 'comic' | 'manga'; title: string; author: string | null; cover: string | null };
 export type StoredPalette = Seed & { swatches: string[] };
 /** Sezioni visibili: spegnerne una la toglie dalla barra in basso, i dati restano. */
 export type Sections = { books: boolean; comics: boolean; manga: boolean };
