@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
 import { createList, listIdsContaining, listLists, toggleListItem } from '@/db/repo';
 import type { ItemType, List } from '@/db/types';
@@ -103,18 +103,21 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   const { colors } = theme;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityLabel={t('common.close')} onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} />
-      <View style={{ backgroundColor: colors.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, gap: 16, maxHeight: '85%' }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <H2>{title}</H2>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('common.close')} onPress={onClose} hitSlop={10}>
-            <Icon name="close" color={colors.text} />
-          </Pressable>
-        </Row>
-        <ScrollView contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled">
-          {children}
-        </ScrollView>
-      </View>
+      {/* Il foglio sale sopra la tastiera: i campi in basso restano raggiungibili scorrendo. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <Pressable accessibilityLabel={t('common.close')} onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} />
+        <View style={{ backgroundColor: colors.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, gap: 16, maxHeight: '85%' }}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <H2>{title}</H2>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('common.close')} onPress={onClose} hitSlop={10}>
+              <Icon name="close" color={colors.text} />
+            </Pressable>
+          </Row>
+          <ScrollView contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled">
+            {children}
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
       <ToastHost bottom={24} />
     </Modal>
   );
